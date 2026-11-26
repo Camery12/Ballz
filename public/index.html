@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#0b0820">
+  <title>BALLZ – Online Ball Battle</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@600;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="ui">
+    <!-- Geldbörse -->
+    <div id="wallet">
+      <div class="pill coin"><span class="ico">●</span><b id="w-coins">0</b></div>
+      <div class="pill gem"><span class="ico">◆</span><b id="w-gems">0</b></div>
+    </div>
+    <div id="corner">
+      <button id="btn-music" class="icon-btn" title="Musik">♫</button>
+      <button id="btn-sound" class="icon-btn" title="Ton">🔊</button>
+    </div>
+
+    <!-- Hauptmenü -->
+    <section id="menu" class="screen">
+      <div class="menu-wrap">
+        <h1 class="logo"><span>B</span><span>A</span><span>L</span><span>L</span><span>Z</span></h1>
+        <p class="tagline">Die Online-Arena für Kampfbälle</p>
+        <div class="panel menu-panel">
+          <input id="name" maxlength="16" placeholder="Dein Name" autocomplete="off">
+          <button id="btn-play" class="btn big green">▶ ONLINE SPIELEN</button>
+          <div class="row">
+            <button id="btn-create" class="btn blue">Privaten Raum erstellen</button>
+          </div>
+          <div class="row">
+            <input id="room-code" maxlength="4" placeholder="CODE">
+            <button id="btn-join" class="btn blue">Beitreten</button>
+          </div>
+          <button id="btn-offline" class="btn gray">Offline gegen Bots</button>
+          <div class="row">
+            <button id="btn-shop" class="btn orange">🎰 Shop</button>
+            <button id="btn-inv" class="btn purple">🎒 Inventar</button>
+          </div>
+          <button id="btn-daily" class="btn gold hidden">🎁 Tagesbonus abholen!</button>
+        </div>
+        <div class="howto">
+          <div><b>Maus halten</b> – Ball zur Maus lenken</div>
+          <div><b>Leertaste / Rechtsklick</b> – Dash</div>
+          <div><b>1–4</b> – Emotes</div>
+          <div>Jede Runde: <b>3 Bälle</b> zur Wahl · <b>1× pro Match</b> freie Wahl aus deinem Inventar</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Ballauswahl -->
+    <section id="pick" class="screen hidden">
+      <div class="pick-head">
+        <div class="pick-round" id="pick-round">Runde 1 / 5</div>
+        <div class="pick-title">Wähle deinen Ball!</div>
+        <div class="timer-bar"><div id="pick-timer"></div></div>
+      </div>
+      <div id="pick-cards" class="pick-cards"></div>
+      <div class="pick-actions">
+        <button id="btn-free" class="btn purple big-ish"><small>1× pro Match</small>🎒 Freie Wahl</button>
+        <button id="btn-reroll" class="btn blue big-ish"><small><span class="gemtxt">◆ 3</span></small>🔄 Neu würfeln</button>
+      </div>
+      <div id="pick-players" class="pick-players"></div>
+    </section>
+
+    <!-- Freie Wahl -->
+    <section id="freepick" class="modal hidden">
+      <div class="panel modal-panel">
+        <h2>Freie Wahl <small>– nur 1× pro Match!</small></h2>
+        <div id="free-grid" class="ball-grid"></div>
+        <button class="btn gray close-modal">Zurück</button>
+      </div>
+    </section>
+
+    <!-- HUD -->
+    <div id="hud" class="hidden">
+      <div class="hud-top">
+        <div class="hud-round" id="hud-round">RUNDE 1/5</div>
+        <div class="hud-alive" id="hud-alive"></div>
+        <div class="hud-zone" id="hud-zone"></div>
+      </div>
+      <div id="scoreboard" class="scoreboard"></div>
+      <div id="killfeed" class="killfeed"></div>
+      <div class="hud-bottom">
+        <div id="my-ball" class="my-ball"></div>
+        <button id="btn-dash" class="dash-btn"><span>DASH</span><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="45" id="dash-ring"/></svg></button>
+      </div>
+      <div class="emote-bar" id="emote-bar">
+        <button data-e="GG">GG</button><button data-e="😂">😂</button><button data-e="😡">😡</button><button data-e="🔥">🔥</button>
+      </div>
+      <div id="spectate" class="spectate hidden">💀 Ausgeschieden – du schaust zu</div>
+      <div id="room-info" class="room-info"></div>
+      <button id="btn-leave" class="btn gray small leave">✕ Verlassen</button>
+    </div>
+
+    <!-- Wartebildschirm -->
+    <section id="waiting" class="screen hidden">
+      <div class="panel wait-panel">
+        <h2 id="wait-title">Match startet gleich…</h2>
+        <div id="wait-code" class="wait-code"></div>
+        <div id="wait-players" class="wait-players"></div>
+        <div class="wait-timer" id="wait-timer"></div>
+        <button id="btn-wait-leave" class="btn gray">Zurück zum Menü</button>
+      </div>
+    </section>
+
+    <!-- Banner -->
+    <div id="banner" class="banner hidden"></div>
+    <div id="countdown" class="countdown hidden"></div>
+
+    <!-- Rundenergebnis -->
+    <section id="roundres" class="screen hidden">
+      <div class="panel res-panel">
+        <h2 id="roundres-title"></h2>
+        <div id="roundres-list" class="res-list"></div>
+      </div>
+    </section>
+
+    <!-- Matchergebnis -->
+    <section id="matchres" class="screen hidden">
+      <div class="panel res-panel wide">
+        <h2>🏆 Match vorbei!</h2>
+        <div id="podium" class="podium"></div>
+        <div id="matchres-list" class="res-list"></div>
+        <div id="my-rewards" class="rewards"></div>
+        <div class="row">
+          <button id="btn-again" class="btn green">Weiterspielen</button>
+          <button id="btn-menu" class="btn gray">Hauptmenü</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Shop -->
+    <section id="shop" class="screen hidden">
+      <div class="panel shop-panel">
+        <div class="shop-head">
+          <h2>Shop</h2>
+          <button class="btn red close-screen">✕</button>
+        </div>
+        <div class="shop-note">Die Quoten zeigen die Chance pro Ziehung. Doppelte Bälle werden in Münzen umgewandelt.</div>
+        <div class="machines">
+          <div class="machine coin-machine">
+            <div class="m-title"><span class="ico c">●</span> Münz-Gacha</div>
+            <div class="m-body">
+              <div class="capsule-art coin-art"><div class="glass"></div><div class="base"></div></div>
+              <div class="odds">
+                <div><span class="r-rare">Selten:</span> 79%</div>
+                <div><span class="r-epic">Episch:</span> 19%</div>
+                <div><span class="r-legendary">Legendär:</span> 2%</div>
+              </div>
+            </div>
+            <div class="m-prev" data-kind="coin"></div>
+            <div class="m-buttons">
+              <button class="btn orange" data-gacha="coin" data-n="1">Öffne 1<br><b>600 ●</b></button>
+              <button class="btn orange" data-gacha="coin" data-n="10">Öffne 10<br><b>6000 ●</b></button>
+            </div>
+          </div>
+          <div class="machine gem-machine">
+            <div class="m-title"><span class="ico g">◆</span> Diamant-Gacha</div>
+            <div class="m-body">
+              <div class="capsule-art gem-art"><div class="glass"></div><div class="base"></div></div>
+              <div class="odds">
+                <div><span class="r-rare">Selten:</span> 58%</div>
+                <div><span class="r-epic">Episch:</span> 33%</div>
+                <div><span class="r-legendary">Legendär:</span> 9%</div>
+              </div>
+            </div>
+            <div class="m-prev" data-kind="gem"></div>
+            <div class="m-buttons">
+              <button class="btn blue" data-gacha="gem" data-n="1">Öffne 1<br><b>60 ◆</b></button>
+              <button class="btn blue" data-gacha="gem" data-n="10">Öffne 10<br><b>600 ◆</b></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Gacha-Animation -->
+    <section id="gacha" class="modal hidden">
+      <div id="gacha-stage" class="gacha-stage"></div>
+    </section>
+
+    <!-- Inventar -->
+    <section id="inv" class="screen hidden">
+      <div class="panel inv-panel">
+        <div class="shop-head">
+          <h2>Inventar <small id="inv-count"></small></h2>
+          <button class="btn red close-screen">✕</button>
+        </div>
+        <div class="inv-body">
+          <div id="inv-grid" class="ball-grid"></div>
+          <div id="inv-detail" class="inv-detail"></div>
+        </div>
+      </div>
+    </section>
+
+    <div id="toasts" class="toasts"></div>
+  </div>
+
+  <script src="shared/balls.js"></script>
+  <script src="shared/game.js"></script>
+  <script src="js/sprites.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/render.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
