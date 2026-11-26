@@ -40,8 +40,13 @@ Der Installer **BALLZ-Setup-x.y.z.exe** wird automatisch von GitHub gebaut
 Windows zeigt beim ersten Start evtl. „Der Computer wurde durch Windows geschützt“, weil der Installer
 nicht signiert ist → **Weitere Informationen → Trotzdem ausführen**.
 
-Die Desktop-App startet ihren eigenen Server: Offline gegen Bots spielen geht sofort. Freunde im selben WLAN
-tragen im Menü unter **„⚙ Server / mit Freunden spielen“** die angezeigte Adresse (z. B. `192.168.0.12:3000`) ein.
+**Online spielen ohne Server und ohne IP:** Die Spieler verbinden sich direkt miteinander (Peer-to-Peer
+über WebRTC). Ein kostenloser öffentlicher Vermittlungsdienst (PeerJS) bringt sie zusammen.
+„Online spielen“ sucht automatisch einen Gegner, „Privaten Raum erstellen“ gibt einen 4-stelligen Code für Freunde.
+
+**Automatische Updates:** Jeder Push baut eine neue Version (1.0.<Build-Nummer>) als GitHub-Release.
+Die installierte App prüft beim Start und alle 30 Minuten auf Updates, lädt sie im Hintergrund
+und installiert sie beim Neustart.
 
 Selbst bauen (auf Windows): `npm install` und dann `npm run dist:win` → Installer liegt in `dist/`.
 Desktop-App ohne Installer testen: `npm run app`.

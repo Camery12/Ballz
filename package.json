@@ -1,7 +1,7 @@
 {
   "name": "ballz",
   "version": "1.0.0",
-  "description": "BALLZ – Online-Arena für Kampfbälle",
+  "description": "BALLZ \u2013 Online-Arena f\u00fcr Kampfb\u00e4lle",
   "main": "desktop/main.js",
   "scripts": {
     "start": "node server.js",
@@ -13,6 +13,7 @@
   },
   "license": "MIT",
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "ws": "^8.18.0"
   },
   "devDependencies": {
@@ -59,6 +60,13 @@
       "language": "1031",
       "artifactName": "BALLZ-Setup-${version}.${ext}",
       "uninstallDisplayName": "BALLZ"
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Camery12",
+        "repo": "Ballz"
+      }
+    ]
   }
 }

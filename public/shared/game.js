@@ -6,7 +6,7 @@
   const C = {
     BOX: 420, // halbe Kantenlänge des Kastens
     BOX_MIN: 170,
-    WAIT_TIME: 8,
+    WAIT_TIME: 15,
     PICK_TIME: 15,
     AIM_TIME: 12,
     ROUND_END_TIME: 4,

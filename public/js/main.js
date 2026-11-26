@@ -148,6 +148,162 @@
     close() { if (!this.ws) return; this.ws.onclose = null; try { this.ws.close(); } catch {} }
   }
 
+  // ---------- Online ohne Server: Peer-to-Peer (WebRTC über PeerJS) ----------
+  const P2P_PREFIX = 'ballz-camery12-v1-';
+  const PEER_OPTS = Object.assign({ debug: 0 }, window.BALLZ_PEER || {});
+
+  function openPeer(id) {
+    return new Promise((resolve, reject) => {
+      if (typeof Peer === 'undefined') { reject(Object.assign(new Error('PeerJS fehlt'), { type: 'network' })); return; }
+      const p = id ? new Peer(id, PEER_OPTS) : new Peer(PEER_OPTS);
+      const to = setTimeout(() => { p.destroy(); reject(Object.assign(new Error('timeout'), { type: 'network' })); }, 12000);
+      const onErr = (e) => { clearTimeout(to); p.destroy(); reject(e); };
+      p.once('error', onErr);
+      p.once('open', () => { clearTimeout(to); p.off('error', onErr); p.on('error', () => {}); resolve(p); });
+    });
+  }
+
+  // Verbindet als Gast und wartet auf die Zusage des Hosts
+  function joinPeer(peer, hostId, name, owned) {
+    return new Promise((resolve, reject) => {
+      const c = peer.connect(hostId, { reliable: true, serialization: 'json' });
+      let done = false;
+      const fail = (msg) => { if (done) return; done = true; clearTimeout(to); peer.off('error', onErr); try { c.close(); } catch {} reject(new Error(msg)); };
+      const onErr = (e) => { if (e.type === 'peer-unavailable') fail('Raum nicht gefunden.'); };
+      const to = setTimeout(() => fail('Keine Verbindung zum Gegner möglich.'), 12000);
+      peer.on('error', onErr);
+      c.on('open', () => c.send({ type: 'join', name, owned }));
+      c.on('data', (m) => {
+        if (done || !m) return;
+        if (m.type === 'joined') { done = true; clearTimeout(to); peer.off('error', onErr); resolve({ conn: c, id: m.id, room: m.room }); }
+        else if (m.type === 'error') fail(m.msg);
+      });
+    });
+  }
+
+  class HostClient {
+    constructor({ peer, name, owned, manual, room, quick }) {
+      this.local = true; this.p2p = true;
+      this.peer = peer; this.room = room; this.quick = quick;
+      this.match = new Match({ manual });
+      this.match.addPlayer('me', name, owned);
+      this.view = new View(0);
+      this.id = 'me';
+      this.conns = new Map();
+      this.acc = 0; this.steps = 0; this.netEv = [];
+      peer.on('connection', (c) => this.accept(c));
+    }
+    accept(c) {
+      c.on('data', (m) => {
+        if (!m || typeof m !== 'object') return;
+        if (m.type === 'join') {
+          if (this.conns.size >= 1 || this.match.phase !== 'waiting') { c.send({ type: 'error', msg: 'Dieser Raum ist schon voll.' }); setTimeout(() => c.close(), 500); return; }
+          this.conns.set(c.peer, c);
+          this.match.addPlayer(c.peer, String(m.name || 'Gast').replace(/[<>]/g, '').slice(0, 16), m.owned);
+          c.send({ type: 'joined', id: c.peer, room: this.room });
+          Sfx.play('go');
+        } else if (!this.conns.has(c.peer)) return;
+        else if (m.type === 'chat') this.match.events.push({ t: 'emote', id: c.peer, text: String(m.text || '').slice(0, 24) });
+        else if (m.type !== 'start') this.match.input(c.peer, m);
+      });
+      c.on('close', () => {
+        if (!this.conns.has(c.peer)) return;
+        this.conns.delete(c.peer);
+        this.match.removePlayer(c.peer);
+        toast('Dein Gegner hat das Spiel verlassen', 'e');
+      });
+    }
+    tick(dt) {
+      this.acc += Math.min(dt, 0.1);
+      let stepped = false;
+      this.localEv = this.localEv || [];
+      while (this.acc >= 1 / 60) {
+        this.match.update(1 / 60);
+        this.acc -= 1 / 60; stepped = true; this.steps++;
+        const ev = this.match.events;
+        this.match.events = [];
+        this.localEv.push(...ev);
+        if (!this.conns.size) { this.netEv = []; continue; }
+        this.netEv.push(...ev);
+        if (this.steps % 3 === 0) {
+          const s = this.match.snapshot();
+          s.ev = this.netEv; s.room = this.room; s.type = 's';
+          for (const [id, c] of this.conns) { s.you = this.match.youInfo(id); try { c.send(s); } catch {} }
+          this.netEv = [];
+        }
+      }
+      if (stepped) {
+        const s = this.match.snapshot();
+        s.ev = this.localEv; this.localEv = [];
+        s.room = this.room;
+        s.you = this.match.youInfo('me');
+        this.view.push(s);
+      }
+      // Lobby-Platz freigeben, sobald das Duell läuft
+      if (this.quick && this.match.phase !== 'waiting' && !this.peer.disconnected) this.peer.disconnect();
+    }
+    send(msg) {
+      if (msg.type === 'chat') this.match.events.push({ t: 'emote', id: 'me', text: msg.text });
+      else this.match.input('me', msg);
+    }
+    close() { for (const c of this.conns.values()) try { c.close(); } catch {} this.peer.destroy(); }
+  }
+
+  class GuestClient {
+    constructor({ peer, conn, id, room, onClose }) {
+      this.local = false; this.p2p = true;
+      this.peer = peer; this.conn = conn; this.id = id; this.room = room;
+      this.view = new View(0.1);
+      conn.on('data', (m) => { if (m && m.type === 's') this.view.push(m); });
+      conn.on('close', () => onClose && onClose());
+    }
+    tick() {}
+    send(o) { if (this.conn.open) this.conn.send(o); }
+    close() { try { this.conn.close(); } catch {} this.peer.destroy(); }
+  }
+
+  async function startOnline(extra, name, owned, token) {
+    const onClose = () => { if (client && client.p2p && !client.local) { toast('Verbindung zum Gegner verloren', 'e'); showMenu(); } };
+    if (extra.create) {
+      for (let i = 0; i < 5; i++) {
+        const code = Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.floor(Math.random() * 24)]).join('');
+        try {
+          const peer = await openPeer(P2P_PREFIX + 'r-' + code);
+          return new HostClient({ peer, name, owned, manual: true, room: code });
+        } catch (e) { if (e.type !== 'unavailable-id') throw e; }
+      }
+      throw new Error('Kein freier Raum-Code gefunden.');
+    }
+    if (extra.room) {
+      const peer = await openPeer();
+      try {
+        const r = await joinPeer(peer, P2P_PREFIX + 'r-' + extra.room, name, owned);
+        return new GuestClient({ peer, ...r, onClose });
+      } catch (e) { peer.destroy(); throw e; }
+    }
+    // Schnelles Spiel: freien Lobby-Platz belegen oder einem wartenden Spieler beitreten
+    let guestPeer = null;
+    for (let slot = 0; slot < 12; slot++) {
+      if (token !== startToken) { if (guestPeer) guestPeer.destroy(); return null; }
+      const id = P2P_PREFIX + 'q' + slot;
+      try {
+        const peer = await openPeer(id);
+        if (guestPeer) guestPeer.destroy();
+        return new HostClient({ peer, name, owned, manual: false, room: null, quick: true });
+      } catch (e) {
+        if (e.type !== 'unavailable-id') throw e;
+      }
+      try {
+        guestPeer = guestPeer || await openPeer();
+        const r = await joinPeer(guestPeer, id, name, owned);
+        return new GuestClient({ peer: guestPeer, ...r, onClose });
+      } catch (e) { /* Platz voll oder weg -> nächster */ }
+    }
+    if (guestPeer) guestPeer.destroy();
+    throw new Error('Alle Lobbys sind voll.');
+  }
+  let startToken = 0;
+
   // ---------- Renderer & Zustand ----------
   const renderer = new Renderer($('#game'));
   let demo = new LocalClient({ demo: true });
@@ -162,6 +318,7 @@
   }
 
   function showMenu() {
+    startToken++;
     if (client) { client.close(); client = null; }
     ui = freshUI();
     overlay = null;
@@ -187,22 +344,34 @@
     ui = freshUI();
     renderer.trails.clear();
     const opts = { name, owned: profile.owned, ...extra };
-    if (mode === 'offline' || (location.protocol === 'file:' && !profile.server)) {
+    const token = ++startToken;
+    if (mode === 'offline') {
       client = new LocalClient({ name, owned: profile.owned });
-      if (mode !== 'offline') toast('Kein Server gefunden – Offline-Modus', 'e');
-    } else {
+    } else if (profile.server) {
       let joined = false;
       client = new NetClient(opts, {
         onJoined: (m) => { joined = true; if (m.private) toast('Raum ' + m.room + ' – teile den Code mit deinem Freund!'); },
         onError: (msg) => { toast(msg, 'e'); showMenu(); },
-        onClose: (wasJoined) => {
-          if (!client || client.local) return;
-          if (!wasJoined && !joined && !extra.room && !extra.create) {
-            toast('Server nicht erreichbar – Duell gegen Bot (offline)', 'e');
-            client = new LocalClient({ name, owned: profile.owned });
-          } else { toast(joined ? 'Verbindung getrennt' : 'Server nicht erreichbar', 'e'); showMenu(); }
-        },
+        onClose: () => { if (!client || client.local) return; toast(joined ? 'Verbindung getrennt' : 'Server nicht erreichbar', 'e'); showMenu(); },
       });
+    } else {
+      screens(['waiting']);
+      $('#wait-title').textContent = extra.room ? 'Verbinde mit Raum ' + extra.room + '…' : extra.create ? 'Erstelle Raum…' : 'Suche Gegner online…';
+      $('#wait-code').innerHTML = ''; $('#wait-players').innerHTML = '';
+      $('#wait-timer').innerHTML = '<div class="wait-spin"></div>';
+      startOnline(extra, name, profile.owned, token).then((c) => {
+        if (!c) return;
+        if (token !== startToken) { c.close(); return; }
+        client = c;
+        if (extra.create) toast('Raum ' + c.room + ' – schick den Code deinem Freund!');
+      }).catch((e) => {
+        if (token !== startToken) return;
+        const net = e && (e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error' || e.type === 'browser-incompatible');
+        toast(net ? 'Keine Internetverbindung zur Online-Lobby' : (e && e.message) || 'Online-Fehler', 'e');
+        if (!extra.room && !extra.create) { toast('Duell gegen Bot (offline)'); client = new LocalClient({ name, owned: profile.owned }); screens([]); }
+        else showMenu();
+      });
+      return;
     }
     screens([]);
   }

@@ -22,6 +22,10 @@ jobs:
 
       - run: npm ci
 
+      - name: Versionsnummer pro Build erhöhen (für Auto-Updates)
+        shell: bash
+        run: npm version "1.0.${{ github.run_number }}" --no-git-tag-version --allow-same-version
+
       - name: Installer bauen (BALLZ-Setup.exe)
         run: npx electron-builder --win nsis --x64 --publish never
         env:
@@ -31,7 +35,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: BALLZ-Setup
-          path: dist/*.exe
+          path: |
+            dist/*.exe
+            dist/latest.yml
           if-no-files-found: error
 
       - name: Version auslesen
@@ -49,5 +55,8 @@ jobs:
             **BALLZ – Windows-Spiel**
             Lade unten **BALLZ-Setup-${{ steps.ver.outputs.v }}.exe** herunter und starte den Installer.
             Falls Windows warnt: „Weitere Informationen“ → „Trotzdem ausführen“.
-          files: dist/*.exe
+          files: |
+            dist/*.exe
+            dist/*.exe.blockmap
+            dist/latest.yml
           make_latest: true

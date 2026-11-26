@@ -1,5 +1,5 @@
 // BALLZ – Desktop-App (Electron). Startet den Spielserver lokal und öffnet das Spiel im Fenster.
-const { app, BrowserWindow, Menu, shell } = require('electron');
+const { app, BrowserWindow, Menu, shell, dialog } = require('electron');
 const path = require('path');
 const os = require('os');
 
@@ -45,10 +45,33 @@ function createWindow() {
   });
 }
 
+// Automatische Updates über GitHub-Releases
+function checkUpdates() {
+  if (!app.isPackaged) return;
+  let autoUpdater;
+  try { ({ autoUpdater } = require('electron-updater')); } catch { return; }
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.on('update-downloaded', (info) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    dialog.showMessageBox(win, {
+      type: 'info',
+      title: 'BALLZ-Update',
+      message: `Neue Version ${info.version} ist bereit!`,
+      detail: 'Jetzt neu starten, um das Update zu installieren? (Sonst wird es beim Schließen installiert.)',
+      buttons: ['Jetzt neu starten', 'Später'],
+    }).then((r) => { if (r.response === 0) autoUpdater.quitAndInstall(true, true); });
+  });
+  autoUpdater.on('error', () => {});
+  autoUpdater.checkForUpdates().catch(() => {});
+  setInterval(() => autoUpdater.checkForUpdates().catch(() => {}), 30 * 60 * 1000);
+}
+
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   try { port = await startServer(); } catch (e) { console.error(e); }
   createWindow();
+  checkUpdates();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 
