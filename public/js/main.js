@@ -121,7 +121,7 @@
   }
 
   function serverURL() {
-    let addr = (profile.server || '').trim();
+    let addr = (profile.server || (window.ballzDesktop && window.BALLZ_SERVER) || '').trim();
     if (!addr) return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
     if (/^https?:\/\//.test(addr)) addr = addr.replace(/^http/, 'ws');
     else if (!/^wss?:\/\//.test(addr)) addr = 'ws://' + addr;
