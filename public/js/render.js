@@ -3,7 +3,7 @@ class Renderer {
   constructor(canvas) {
     this.cv = canvas;
     this.ctx = canvas.getContext('2d');
-    this.R = BallGame.C.ARENA_R;
+    this.R = BallGame.C.BOX;
     this.parts = [];
     this.texts = [];
     this.bolts = [];
@@ -13,7 +13,7 @@ class Renderer {
     this.emotes = new Map();
     this.trails = new Map();
     this.angles = new Map();
-    this.bumperFlash = BallGame.BUMPERS.map(() => 0);
+    this.bumperFlash = [];
     this.shake = 0;
     this.flash = 0;
     this.flashColor = '#fff';
@@ -44,7 +44,7 @@ class Renderer {
   }
 
   baseScale() {
-    return Math.min(this.w, this.h) / (2 * (this.R + 70));
+    return Math.min(this.w, this.h * 0.92) / (2 * (this.R + 70));
   }
 
   screenToWorld(sx, sy) {
@@ -53,28 +53,25 @@ class Renderer {
   }
 
   makeFloor() {
-    const R = this.R, S = 1700, k = S / (2 * (R + 30));
+    const R = this.R, S = 1400, k = S / (2 * R);
     const c = document.createElement('canvas');
     c.width = c.height = S;
     const g = c.getContext('2d');
     g.translate(S / 2, S / 2);
     g.scale(k, k);
-    let gr = g.createRadialGradient(0, 0, 0, 0, 0, R);
-    gr.addColorStop(0, '#1d2350');
-    gr.addColorStop(0.6, '#121638');
-    gr.addColorStop(1, '#090b22');
+    let gr = g.createRadialGradient(0, 0, 0, 0, 0, R * 1.4);
+    gr.addColorStop(0, '#222a5c');
+    gr.addColorStop(0.6, '#151a40');
+    gr.addColorStop(1, '#0a0c26');
     g.fillStyle = gr;
-    g.beginPath(); g.arc(0, 0, R, 0, Math.PI * 2); g.fill();
-    g.save();
-    g.beginPath(); g.arc(0, 0, R, 0, Math.PI * 2); g.clip();
+    g.fillRect(-R, -R, R * 2, R * 2);
     // Sechseck-Raster
-    const hs = 46, hw = hs * Math.sqrt(3);
+    const hs = 40, hw = hs * Math.sqrt(3);
     g.strokeStyle = 'rgba(120,150,255,0.09)';
     g.lineWidth = 2;
-    for (let row = -20; row <= 20; row++) {
-      for (let col = -12; col <= 12; col++) {
+    for (let row = -14; row <= 14; row++) {
+      for (let col = -9; col <= 9; col++) {
         const x = col * hw + (row % 2 ? hw / 2 : 0), y = row * hs * 1.5;
-        if (Math.hypot(x, y) > R + hs) continue;
         g.beginPath();
         for (let i = 0; i < 6; i++) {
           const a = Math.PI / 6 + (i * Math.PI) / 3;
@@ -87,34 +84,22 @@ class Renderer {
         }
       }
     }
-    // Ringe und Linien
     g.strokeStyle = 'rgba(140,180,255,0.12)';
     g.lineWidth = 3;
-    for (const r of [180, 330, 520]) { g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.stroke(); }
-    g.setLineDash([18, 22]);
+    g.beginPath(); g.moveTo(0, -R); g.lineTo(0, R); g.stroke();
+    g.beginPath(); g.arc(0, 0, 110, 0, Math.PI * 2); g.stroke();
+    g.setLineDash([16, 20]);
     g.strokeStyle = 'rgba(255,90,200,0.12)';
-    g.beginPath(); g.arc(0, 0, 620, 0, Math.PI * 2); g.stroke();
+    g.strokeRect(-R * 0.7, -R * 0.7, R * 1.4, R * 1.4);
     g.setLineDash([]);
-    for (let i = 0; i < 24; i++) {
-      const a = (i / 24) * Math.PI * 2;
-      g.strokeStyle = 'rgba(140,180,255,0.06)';
-      g.beginPath(); g.moveTo(Math.cos(a) * 120, Math.sin(a) * 120); g.lineTo(Math.cos(a) * R, Math.sin(a) * R); g.stroke();
-    }
-    g.font = 'bold 120px "Lilita One", Impact, sans-serif';
+    g.font = 'bold 110px "Lilita One", Impact, sans-serif';
     g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillStyle = 'rgba(160,190,255,0.05)';
-    g.fillText('BALLZ', 0, 450);
-    g.fillText('BALLZ', 0, -450);
-    // Innenschatten am Rand
-    gr = g.createRadialGradient(0, 0, R * 0.8, 0, 0, R);
-    gr.addColorStop(0, 'rgba(0,0,0,0)');
-    gr.addColorStop(1, 'rgba(0,0,0,0.55)');
-    g.fillStyle = gr;
-    g.fillRect(-R, -R, R * 2, R * 2);
-    g.restore();
+    g.fillText('BALLZ', 0, 0);
     c.k = k;
     return c;
   }
+
 
   // ---------- Partikel ----------
   spawn(p) {
@@ -182,9 +167,9 @@ class Renderer {
         break;
       }
       case 'dmg': {
-        const cols = ['#ffffff', '#9dff6b', '#ffb02e', '#ff4d6d'];
-        const size = e.k === 2 ? 40 : e.k === 1 || e.k === 3 ? 24 : 30;
-        this.text(e.x, e.y, e.v, cols[e.k] || '#fff', size, e.k === 2 ? 1.6 : 1);
+        const cols = ['#ff3b4a', '#9dff6b', '#ffb02e', '#ff4d6d'];
+        const size = e.k === 2 ? 52 : e.k === 1 || e.k === 3 ? 30 : 40;
+        this.text(e.x - 30, e.y, '-' + e.v, cols[e.k] || '#fff', size, e.k === 2 ? 1.6 : 1);
         break;
       }
       case 'die': {
@@ -311,12 +296,7 @@ class Renderer {
 
     // Kamera
     let tx = 0, ty = 0, tz = 1;
-    if (opts.focus) {
-      const wide = this.w > this.h * 1.1;
-      const f = wide ? 0.5 : 0.12;
-      tx = opts.focus.x * f; ty = opts.focus.y * f; tz = wide ? 1.32 : 1.02;
-    }
-    if (opts.menu) { tx = Math.sin(this.time * 0.1) * 60; ty = Math.cos(this.time * 0.13) * 40; tz = 1.05; }
+    if (opts.menu) { tx = Math.sin(this.time * 0.1) * 40; ty = Math.cos(this.time * 0.13) * 30; tz = 1.05; }
     const k = Math.min(1, dt * 2.5);
     this.cam.x += (tx - this.cam.x) * k;
     this.cam.y += (ty - this.cam.y) * k;
@@ -391,81 +371,59 @@ class Renderer {
 
   drawArena(g, state) {
     const R = this.R, f = this.floor, size = f.width / f.k;
+    const H = state && state.bx ? state.bx : R;
     g.drawImage(f, -size / 2, -size / 2, size, size);
-
-    // Zone
-    const zr = state ? state.zoneR : R;
-    if (zr < R - 1) {
+    // Schrumpfender Kasten: außen abdunkeln
+    if (H < R - 1) {
       g.save();
       g.beginPath();
-      g.arc(0, 0, R, 0, Math.PI * 2);
-      g.arc(0, 0, zr, 0, Math.PI * 2, true);
-      g.fillStyle = `rgba(255,20,70,${0.2 + Math.sin(this.time * 4) * 0.05})`;
-      g.fill();
+      g.rect(-R, -R, R * 2, R * 2);
+      g.rect(H, -H, -H * 2, H * 2);
+      g.fillStyle = `rgba(30,0,20,${0.72 + Math.sin(this.time * 4) * 0.05})`;
+      g.fill('evenodd');
       g.restore();
-      g.globalCompositeOperation = 'lighter';
-      g.strokeStyle = 'rgba(255,40,90,0.9)';
-      g.lineWidth = 6;
-      g.setLineDash([30, 20]);
-      g.lineDashOffset = -this.time * 80;
-      g.beginPath(); g.arc(0, 0, zr, 0, Math.PI * 2); g.stroke();
-      g.setLineDash([]);
-      g.strokeStyle = 'rgba(255,40,90,0.25)';
-      g.lineWidth = 22;
-      g.beginPath(); g.arc(0, 0, zr, 0, Math.PI * 2); g.stroke();
-      g.globalCompositeOperation = 'source-over';
     }
-
-    // Neon-Rand
+    // Wände (dunkler Rahmen mit Neonkante)
+    const T = 46;
+    g.save();
+    g.beginPath();
+    g.rect(-H - T, -H - T, (H + T) * 2, (H + T) * 2);
+    g.rect(H, -H, -H * 2, H * 2);
+    const wg = g.createLinearGradient(-H - T, -H - T, H + T, H + T);
+    wg.addColorStop(0, '#1b2150');
+    wg.addColorStop(1, '#0b0e2a');
+    g.fillStyle = wg;
+    g.fill('evenodd');
+    g.strokeStyle = 'rgba(255,255,255,0.06)';
+    g.lineWidth = 2;
+    for (const [x1, y1, x2, y2] of [[-H - T, -H - T, -H, -H], [H + T, -H - T, H, -H], [-H - T, H + T, -H, H], [H + T, H + T, H, H]]) {
+      g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+    }
+    g.strokeStyle = 'rgba(160,180,255,0.25)';
+    g.strokeRect(-H - T, -H - T, (H + T) * 2, (H + T) * 2);
+    g.restore();
     g.globalCompositeOperation = 'lighter';
     const pulse = 0.75 + Math.sin(this.time * 2) * 0.25;
-    const cols = ['rgba(80,140,255,', 'rgba(255,60,200,'];
-    for (let i = 0; i < 2; i++) {
-      g.strokeStyle = cols[i] + 0.08 * pulse + ')';
-      g.lineWidth = 60;
-      g.beginPath(); g.arc(0, 0, R + 18 + i * 10, 0, Math.PI * 2); g.stroke();
-    }
-    g.strokeStyle = `rgba(120,200,255,${0.5 * pulse})`;
-    g.lineWidth = 14;
-    g.beginPath(); g.arc(0, 0, R + 7, 0, Math.PI * 2); g.stroke();
-    g.strokeStyle = 'rgba(230,245,255,0.9)';
-    g.lineWidth = 4;
-    g.beginPath(); g.arc(0, 0, R + 4, 0, Math.PI * 2); g.stroke();
-    // laufende Lichter
-    for (let i = 0; i < 6; i++) {
-      const a = this.time * 0.6 + (i * Math.PI) / 3;
-      const sp = Sprites.glow(i % 2 ? '#ff4fd8' : '#4fc8ff', 128);
+    const shrinking = H < R - 1;
+    const c1 = shrinking ? '255,60,100' : '80,160,255', c2 = shrinking ? '255,140,60' : '255,60,200';
+    g.strokeStyle = `rgba(${c1},${0.12 * pulse})`; g.lineWidth = 34;
+    g.strokeRect(-H, -H, H * 2, H * 2);
+    g.strokeStyle = `rgba(${c2},${0.25 * pulse})`; g.lineWidth = 12;
+    g.strokeRect(-H + 2, -H + 2, H * 2 - 4, H * 2 - 4);
+    g.strokeStyle = 'rgba(230,245,255,0.9)'; g.lineWidth = 3;
+    g.strokeRect(-H, -H, H * 2, H * 2);
+    // laufende Lichter auf dem Rand
+    for (let i = 0; i < 8; i++) {
+      const t = ((this.time * 0.12 + i / 8) % 1) * 4;
+      const side = Math.floor(t), u = (t - side) * 2 - 1;
+      const pos = [[u * H, -H], [H, u * H], [-u * H, H], [-H, -u * H]][side];
       g.globalAlpha = 0.8;
-      g.drawImage(sp, Math.cos(a) * (R + 5) - 60, Math.sin(a) * (R + 5) - 60, 120, 120);
+      g.drawImage(Sprites.glow(i % 2 ? '#ff4fd8' : '#4fc8ff', 64), pos[0] - 40, pos[1] - 40, 80, 80);
     }
     g.globalAlpha = 1;
-
-    // Bumper
-    BallGame.BUMPERS.forEach((b, i) => {
-      const fl = this.bumperFlash[i];
-      this.bumperFlash[i] = Math.max(0, fl - 0.05);
-      const sp = Sprites.glow('#38e1ff', 128);
-      g.globalAlpha = 0.35 + fl * 0.6;
-      const gs = b.r * (3 + fl * 1.5);
-      g.drawImage(sp, b.x - gs, b.y - gs, gs * 2, gs * 2);
-      g.globalAlpha = 1;
-    });
     g.globalCompositeOperation = 'source-over';
-    BallGame.BUMPERS.forEach((b, i) => {
-      const fl = this.bumperFlash[i];
-      const rr = b.r * (1 + fl * 0.12);
-      const gr = g.createRadialGradient(b.x - rr * 0.3, b.y - rr * 0.3, 0, b.x, b.y, rr);
-      gr.addColorStop(0, fl > 0.3 ? '#ffffff' : '#bff6ff');
-      gr.addColorStop(0.5, '#1aa6d9');
-      gr.addColorStop(1, '#063a5c');
-      g.fillStyle = gr;
-      g.beginPath(); g.arc(b.x, b.y, rr, 0, Math.PI * 2); g.fill();
-      g.strokeStyle = '#d9fbff'; g.lineWidth = 3;
-      g.stroke();
-      g.strokeStyle = 'rgba(255,255,255,0.5)'; g.lineWidth = 2;
-      g.beginPath(); g.arc(b.x, b.y, rr * 0.55, this.time * 2 + i, this.time * 2 + i + 4); g.stroke();
-    });
   }
+
 
   drawHazards(g, haz) {
     for (const h of haz) {
@@ -816,45 +774,67 @@ class Renderer {
   }
 
   drawLabels(g, state, opts) {
-    const inv = 1 / this.cam.z;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     for (const b of state.balls) {
+      const fs = Math.round(b.r * 0.78);
+      g.font = `${fs}px "Lilita One", Impact, sans-serif`;
+      g.lineWidth = Math.max(4, fs * 0.22);
+      g.strokeStyle = 'rgba(0,0,0,0.9)';
+      g.strokeText(b.hp, b.x, b.y + 2);
+      g.fillStyle = '#ffffff';
+      g.fillText(b.hp, b.x, b.y + 2);
       const p = state.players.get(b.owner);
-      const y = b.y - b.r - 26 * inv;
-      const w = Math.max(50, b.r * 1.9) * inv;
-      const frac = Math.max(0, Math.min(1, b.hp / b.maxHp));
-      g.fillStyle = 'rgba(0,0,0,0.6)';
-      g.fillRect(b.x - w / 2 - 2, y - 5 * inv, w + 4, 10 * inv);
-      g.fillStyle = frac > 0.5 ? '#5dff7a' : frac > 0.25 ? '#ffd23f' : '#ff4d4d';
-      g.fillRect(b.x - w / 2, y - 3 * inv, w * frac, 6 * inv);
-      if (p && !(b.fl & 32)) {
-        g.font = `${Math.round(17 * inv)}px "Lilita One", Impact, sans-serif`;
-        g.lineWidth = 4 * inv;
-        g.strokeStyle = 'rgba(0,0,0,0.85)';
+      if (p && !(b.fl & 32) && state.ph !== 'battle') {
+        g.font = '20px "Lilita One", Impact, sans-serif';
+        g.lineWidth = 5;
         const label = b.owner === opts.myId ? 'DU' : p.name;
-        g.strokeText(label, b.x, y - 16 * inv);
+        g.strokeText(label, b.x, b.y - b.r - 18);
         g.fillStyle = p.color;
-        g.fillText(label, b.x, y - 16 * inv);
+        g.fillText(label, b.x, b.y - b.r - 18);
       }
       const em = this.emotes.get(b.owner);
       if (em && !(b.fl & 32)) {
         const t = Math.min(1, (2.4 - em.life) * 6);
         g.save();
-        g.translate(b.x + b.r * 0.9, y - 46 * inv);
-        g.scale(t * inv, t * inv);
-        g.font = '22px "Lilita One", sans-serif';
-        const tw = g.measureText(em.text).width + 20;
+        g.translate(b.x + b.r * 0.9, b.y - b.r - 40);
+        g.scale(t, t);
+        g.font = '24px "Lilita One", sans-serif';
+        const tw = g.measureText(em.text).width + 22;
         g.fillStyle = 'rgba(255,255,255,0.95)';
-        g.beginPath(); g.roundRect(-tw / 2, -18, tw, 34, 12); g.fill();
-        g.beginPath(); g.moveTo(-8, 15); g.lineTo(-16, 26); g.lineTo(2, 15); g.fill();
+        g.beginPath(); g.roundRect(-tw / 2, -20, tw, 38, 12); g.fill();
+        g.beginPath(); g.moveTo(-8, 17); g.lineTo(-16, 28); g.lineTo(2, 17); g.fill();
         g.fillStyle = '#1a1033';
         g.fillText(em.text, 0, 0);
         g.restore();
       }
     }
     for (const [id, em] of this.emotes) { em.life -= 1 / 60; if (em.life <= 0) this.emotes.delete(id); }
+    // Ziellinie
+    if (opts.aim != null && opts.aimBall) {
+      const b = opts.aimBall, a = opts.aim;
+      const dx = Math.cos(a), dy = Math.sin(a);
+      const L = 230;
+      g.save();
+      g.globalCompositeOperation = 'lighter';
+      g.strokeStyle = opts.locked ? 'rgba(120,255,150,0.95)' : 'rgba(255,255,255,0.95)';
+      g.lineWidth = 12;
+      g.lineCap = 'butt';
+      g.setLineDash([26, 18]);
+      g.lineDashOffset = -this.time * 60;
+      g.beginPath(); g.moveTo(b.x + dx * (b.r + 10), b.y + dy * (b.r + 10)); g.lineTo(b.x + dx * (b.r + L), b.y + dy * (b.r + L)); g.stroke();
+      g.setLineDash([]);
+      const tx = b.x + dx * (b.r + L + 26), ty = b.y + dy * (b.r + L + 26);
+      g.fillStyle = g.strokeStyle;
+      g.beginPath();
+      g.moveTo(tx, ty);
+      g.lineTo(tx - dx * 34 - dy * 20, ty - dy * 34 + dx * 20);
+      g.lineTo(tx - dx * 34 + dy * 20, ty - dy * 34 - dx * 20);
+      g.fill();
+      g.restore();
+    }
   }
+
 
   drawTexts(g, dt) {
     const inv = 1 / this.cam.z;

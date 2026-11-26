@@ -5,16 +5,15 @@ lenke ihn durch die Neon-Arena und ramme deine Gegner, bis nur noch einer übrig
 
 ## Spielprinzip
 
-- **Match = 5 Runden.** Pro Runde bekommst du **3 Bälle zur Auswahl** (gewichtet nach Seltenheit).
-- **1× pro Match: Freie Wahl** – nimm stattdessen einen beliebigen Ball aus deinem Inventar.
-- **Neu würfeln** kostet 3 ◆ Diamanten.
-- Bälle prallen automatisch durch die Arena. **Maus halten** (oder WASD / Finger halten) lenkt deinen Ball,
-  **Leertaste / Rechtsklick / DASH-Button** gibt einen Sprint mit extra Schaden.
-- Nach 25 s schrumpft die **Zone** – außerhalb nimmst du Schaden.
-- Punkte: Platz 1 → 5, Platz 2 → 3, Platz 3 → 1, jeder Kill → 2.
-- Du verdienst **Münzen** (Kills, Runden, Platzierung) und **Diamanten** (Rundensiege, Matchsieg).
-- Im **Shop** ziehst du mit Münzen oder Diamanten neue Bälle (Gacha). Doppelte werden in Münzen umgewandelt.
-- **Tagesbonus**: einmal täglich gratis Münzen und Diamanten.
+- **1 gegen 1** in einem Neon-Kasten. Jeder hat **3 Herzen** – wer zuerst alle verliert, verliert das Duell.
+- Jede Runde:
+  1. **Ball wählen** – 3 zufällige Bälle zur Auswahl. **1× pro Match** darfst du stattdessen gratis
+     einen beliebigen Ball aus deinem Inventar nehmen („Alle Bälle“). **Neu würfeln** kostet 3 ◆.
+  2. **Ziel einstellen** – klicke/ziehe die Startrichtung und drücke **„Ziel fixieren“**.
+  3. **Kampf** – die Bälle prallen von alleine durch den Kasten und setzen ihre Fähigkeiten ein.
+     Die Zahl auf dem Ball sind seine Lebenspunkte. Nach 25 s rücken die Wände zusammen.
+- Wer die Runde verliert, verliert ein Herz.
+- Du verdienst **Münzen** und **Diamanten** und ziehst damit im **Shop** neue Bälle.
 
 ## 18 Bälle
 
@@ -29,7 +28,25 @@ lenke ihn durch die Neon-Arena und ramme deine Gegner, bis nur noch einer übrig
 | | Raketenball – zielsuchende Raketen | |
 | | Ägis – Energieschild | |
 
-## Starten (lokal)
+## Windows-Spiel (.exe mit Installer)
+
+Der Installer **BALLZ-Setup-x.y.z.exe** wird automatisch von GitHub gebaut
+(Workflow `.github/workflows/windows-installer.yml`, läuft auf einem Windows-Rechner von GitHub):
+
+1. Auf GitHub im Repository auf **Actions** → **„Windows-Installer bauen“** → neuesten Lauf öffnen
+2. Unten bei **Artifacts** auf **BALLZ-Setup** klicken → ZIP entpacken → `BALLZ-Setup-1.0.0.exe` starten
+3. Wird ein Tag wie `v1.0.0` gepusht, landet der Installer zusätzlich unter **Releases**
+
+Windows zeigt beim ersten Start evtl. „Der Computer wurde durch Windows geschützt“, weil der Installer
+nicht signiert ist → **Weitere Informationen → Trotzdem ausführen**.
+
+Die Desktop-App startet ihren eigenen Server: Offline gegen Bots spielen geht sofort. Freunde im selben WLAN
+tragen im Menü unter **„⚙ Server / mit Freunden spielen“** die angezeigte Adresse (z. B. `192.168.0.12:3000`) ein.
+
+Selbst bauen (auf Windows): `npm install` und dann `npm run dist:win` → Installer liegt in `dist/`.
+Desktop-App ohne Installer testen: `npm run app`.
+
+## Starten (Browser / Server)
 
 ```bash
 npm install
@@ -38,8 +55,8 @@ npm start
 
 Dann im Browser <http://localhost:3000> öffnen. Mehrere Tabs/Geräte im selben Netzwerk können zusammen spielen.
 
-- **Online spielen** – automatisches Matchmaking (fehlende Spieler werden mit Bots aufgefüllt)
-- **Privater Raum** – erstellt einen 4-stelligen Code für Freunde; der Host startet das Match
+- **Online spielen** – sucht einen Gegner; ist nach 8 Sekunden keiner da, kommt ein Bot
+- **Privater Raum** – erstellt einen 4-stelligen Code für deinen Freund; sobald er beitritt, startet das Duell
 - **Offline gegen Bots** – läuft komplett im Browser, auch ohne Server
 
 ## Online stellen
@@ -51,9 +68,11 @@ Alternativ geht jeder Node-Host (Railway, Fly.io, eigener VPS): `npm install && 
 
 ## Technik
 
-- `server.js` – statische Dateien, WebSocket-Räume, 60 Hz Simulation, 20 Hz Snapshots
+- `server.js` – statische Dateien, WebSocket-Duellräume, 60 Hz Simulation, 20 Hz Snapshots
+- `desktop/` – Electron-Desktop-App (startet den Server und öffnet das Spielfenster)
 - `public/shared/` – Ball-Daten und Spielsimulation (läuft identisch auf Server und im Offline-Modus)
 - `public/js/render.js` – Canvas-Renderer: Neon-Glow, Partikel, Trails, Schockwellen, Screen-Shake
 - `public/js/sprites.js` – alle Bälle werden prozedural gezeichnet (keine Bilddateien)
 - `public/js/audio.js` – Soundeffekte und Musik per WebAudio-Synthesizer
 - Fortschritt (Münzen, Diamanten, Inventar) wird im Browser gespeichert (`localStorage`)
+- Schriftarten „Lilita One“ und „Nunito“ (SIL Open Font License) liegen in `public/fonts/`

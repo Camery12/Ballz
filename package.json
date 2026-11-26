@@ -2,9 +2,11 @@
   "name": "ballz",
   "version": "1.0.0",
   "description": "BALLZ – Online-Arena für Kampfbälle",
-  "main": "server.js",
+  "main": "desktop/main.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "app": "electron .",
+    "dist:win": "electron-builder --win nsis --x64"
   },
   "engines": {
     "node": ">=18"
@@ -12,5 +14,51 @@
   "license": "MIT",
   "dependencies": {
     "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8"
+  },
+  "author": "BALLZ",
+  "build": {
+    "appId": "com.ballz.game",
+    "productName": "BALLZ",
+    "copyright": "BALLZ",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "server.js",
+      "public/**/*",
+      "desktop/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "BALLZ",
+      "installerLanguages": [
+        "de_DE"
+      ],
+      "language": "1031",
+      "artifactName": "BALLZ-Setup-${version}.${ext}",
+      "uninstallDisplayName": "BALLZ"
+    }
   }
 }

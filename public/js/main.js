@@ -5,13 +5,14 @@
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => document.querySelectorAll(s);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const desktop = window.ballzDesktop || null;
 
   // ---------- Profil ----------
   const PKEY = 'ballz_profile_v1';
   let profile;
   try { profile = JSON.parse(localStorage.getItem(PKEY)); } catch { profile = null; }
   if (!profile || !Array.isArray(profile.owned)) {
-    profile = { name: '', coins: 1200, gems: 20, owned: STARTER_BALLS.slice(), lastDaily: 0 };
+    profile = { name: '', coins: 1200, gems: 20, owned: STARTER_BALLS.slice(), lastDaily: 0, server: '' };
   }
   profile.owned = profile.owned.filter((b) => BALLS[b]);
   const save = () => localStorage.setItem(PKEY, JSON.stringify(profile));
@@ -38,11 +39,11 @@
   // ---------- Snapshot-Ansicht mit Interpolation ----------
   function decode(s) {
     const players = new Map();
-    for (const p of s.pl) players.set(p[0], { id: p[0], name: p[1], color: p[2], score: p[3], kills: p[4], bot: p[5], choice: p[6], alive: p[7], wins: p[8] });
+    for (const p of s.pl) players.set(p[0], { id: p[0], name: p[1], color: p[2], hearts: p[3], wins: p[4], bot: p[5], choice: p[6], alive: p[7], locked: p[8], side: p[9] });
     return {
-      ph: s.ph, st: s.st, tm: s.tm, rd: s.rd, mr: s.mr, zoneR: s.zr, bt: s.bt, host: s.host, man: s.man, room: s.room,
+      ph: s.ph, st: s.st, tm: s.tm, rd: s.rd, bx: s.bx, bt: s.bt, host: s.host, man: s.man, room: s.room,
       players, res: s.res, mres: s.mres, you: s.you,
-      balls: s.b.map((a) => ({ id: a[0], owner: a[1], type: a[2], x: a[3], y: a[4], vx: a[5], vy: a[6], hp: a[7], maxHp: a[8], r: a[9], fl: a[10], charge: a[11], dashCd: a[12] / 10 })),
+      balls: s.b.map((a) => ({ id: a[0], owner: a[1], type: a[2], x: a[3], y: a[4], vx: a[5], vy: a[6], hp: a[7], maxHp: a[8], r: a[9], fl: a[10], charge: a[11] })),
       proj: s.pr.map((a) => ({ id: a[0], kind: a[1], x: a[2], y: a[3], a: a[4] / 100 })),
       haz: s.hz.map((a) => ({ id: a[0], kind: a[1], x: a[2], y: a[3], r: a[4], life: a[5] / 10, max: a[6] / 10, armed: a[7] })),
     };
@@ -87,7 +88,7 @@
         const y = pm.get(x.id);
         return y ? { ...x, x: lerp(y.x, x.x), y: lerp(y.y, x.y) } : x;
       });
-      return { state: { ...b, balls, proj, zoneR: lerp(a.zoneR, b.zoneR) }, events };
+      return { state: { ...b, balls, proj, bx: lerp(a.bx, b.bx) }, events };
     }
   }
 
@@ -119,12 +120,20 @@
     close() {}
   }
 
+  function serverURL() {
+    let addr = (profile.server || '').trim();
+    if (!addr) return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
+    if (/^https?:\/\//.test(addr)) addr = addr.replace(/^http/, 'ws');
+    else if (!/^wss?:\/\//.test(addr)) addr = 'ws://' + addr;
+    return addr.replace(/\/+$/, '') + (addr.endsWith('/ws') ? '' : '/ws');
+  }
+
   class NetClient {
     constructor(opts, h) {
       this.local = false;
       this.view = new View(0.1);
       this.id = null;
-      this.ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+      try { this.ws = new WebSocket(serverURL()); } catch { setTimeout(() => h.onClose && h.onClose(false), 0); return; }
       this.ws.onopen = () => this.send({ type: 'join', name: opts.name, owned: opts.owned, room: opts.room, create: opts.create });
       this.ws.onmessage = (m) => {
         let msg; try { msg = JSON.parse(m.data); } catch { return; }
@@ -135,28 +144,31 @@
       this.ws.onclose = () => h.onClose && h.onClose(this.id != null);
     }
     tick() {}
-    send(o) { if (this.ws.readyState === 1) this.ws.send(JSON.stringify(o)); }
-    close() { this.ws.onclose = null; try { this.ws.close(); } catch {} }
+    send(o) { if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(o)); }
+    close() { if (!this.ws) return; this.ws.onclose = null; try { this.ws.close(); } catch {} }
   }
 
   // ---------- Renderer & Zustand ----------
   const renderer = new Renderer($('#game'));
   let demo = new LocalClient({ demo: true });
   let client = null;
-  let ui = { phase: null, pickKey: '', lastCoins: 0, lastGems: 0, sbT: 0, lastTick: -1, myDead: false };
+  let lastMode = null;
+  const freshUI = () => ({ phase: null, pickKey: '', lastCoins: 0, lastGems: 0, lastTick: -1, hearts: {}, plateKey: '', aim: null, aimSent: 0, round: 0 });
+  let ui = freshUI();
   let overlay = null; // 'shop' | 'inv' | null
 
   function screens(show) {
-    for (const id of ['menu', 'pick', 'waiting', 'roundres', 'matchres', 'shop', 'inv']) $('#' + id).classList.toggle('hidden', !show.includes(id));
+    for (const id of ['menu', 'pick', 'aim', 'waiting', 'matchres', 'shop', 'inv']) $('#' + id).classList.toggle('hidden', !show.includes(id));
   }
 
   function showMenu() {
     if (client) { client.close(); client = null; }
-    ui.phase = null;
+    ui = freshUI();
     overlay = null;
     screens(['menu']);
     $('#hud').classList.add('hidden');
     document.body.classList.remove('ingame');
+    document.body.classList.remove('hide-round');
     $('#banner').classList.add('hidden');
     $('#freepick').classList.add('hidden');
     $('#btn-daily').classList.toggle('hidden', Date.now() - (profile.lastDaily || 0) < 20 * 3600e3);
@@ -167,26 +179,28 @@
     Sfx.init();
     Sfx.play('click');
     const name = ($('#name').value.trim() || 'Spieler' + Math.floor(Math.random() * 900 + 100)).slice(0, 16);
-    profile.name = name; save();
+    profile.name = name;
+    profile.server = $('#server-addr').value.trim();
+    save();
     if (client) client.close();
-    ui = { phase: null, pickKey: '', lastCoins: 0, lastGems: 0, sbT: 0, lastTick: -1, myDead: false };
-    $('#killfeed').innerHTML = '';
+    lastMode = { mode, extra };
+    ui = freshUI();
     renderer.trails.clear();
     const opts = { name, owned: profile.owned, ...extra };
-    if (mode === 'offline' || location.protocol === 'file:') {
+    if (mode === 'offline' || (location.protocol === 'file:' && !profile.server)) {
       client = new LocalClient({ name, owned: profile.owned });
       if (mode !== 'offline') toast('Kein Server gefunden – Offline-Modus', 'e');
     } else {
       let joined = false;
       client = new NetClient(opts, {
-        onJoined: (m) => { joined = true; if (m.private) toast('Raum ' + m.room + ' – teile den Code mit Freunden!'); },
+        onJoined: (m) => { joined = true; if (m.private) toast('Raum ' + m.room + ' – teile den Code mit deinem Freund!'); },
         onError: (msg) => { toast(msg, 'e'); showMenu(); },
         onClose: (wasJoined) => {
           if (!client || client.local) return;
           if (!wasJoined && !joined && !extra.room && !extra.create) {
-            toast('Server nicht erreichbar – starte Offline-Modus', 'e');
+            toast('Server nicht erreichbar – Duell gegen Bot (offline)', 'e');
             client = new LocalClient({ name, owned: profile.owned });
-          } else { toast('Verbindung getrennt', 'e'); showMenu(); }
+          } else { toast(joined ? 'Verbindung getrennt' : 'Server nicht erreichbar', 'e'); showMenu(); }
         },
       });
     }
@@ -195,6 +209,12 @@
 
   // ---------- Menü ----------
   $('#name').value = profile.name || '';
+  $('#server-addr').value = profile.server || '';
+  if (desktop && desktop.lanIPs && desktop.lanIPs.length) {
+    $('#lan-info').innerHTML = `Dein PC ist ein Server! Freunde im selben WLAN tragen hier ein:<br>${desktop.lanIPs.map((ip) => `<b>${esc(ip)}:${desktop.port}</b>`).join('<br>')}`;
+  } else if (location.host) {
+    $('#lan-info').textContent = 'Aktueller Server: ' + location.host;
+  }
   $('#btn-play').onclick = () => startGame('online');
   $('#btn-offline').onclick = () => startGame('offline');
   $('#btn-create').onclick = () => startGame('online', { create: true });
@@ -216,6 +236,7 @@
   $('#btn-wait-leave').onclick = showMenu;
   $('#btn-menu').onclick = showMenu;
   $('#btn-again').onclick = () => { Sfx.play('click'); $('#matchres').classList.add('hidden'); };
+  $('#btn-new').onclick = () => { if (lastMode) startGame(lastMode.mode === 'offline' ? 'offline' : 'online'); };
   $('.close-modal').onclick = () => $('#freepick').classList.add('hidden');
 
   const sndBtn = $('#btn-sound'), musBtn = $('#btn-music');
@@ -225,28 +246,21 @@
   refreshSnd();
   window.addEventListener('pointerdown', () => Sfx.init(), { once: true });
 
-  // ---------- Eingabe ----------
-  const input = { sx: innerWidth / 2, sy: innerHeight / 2, steer: false, dash: false, keys: new Set(), sendT: 0 };
+  // ---------- Eingabe (Zielen) ----------
+  const input = { sx: innerWidth / 2, sy: innerHeight / 2, down: false };
   const cv = $('#game');
   cv.addEventListener('contextmenu', (e) => e.preventDefault());
-  cv.addEventListener('pointerdown', (e) => {
-    input.sx = e.clientX; input.sy = e.clientY;
-    if (e.button === 2) input.dash = true;
-    else input.steer = true;
-  });
-  window.addEventListener('pointermove', (e) => { input.sx = e.clientX; input.sy = e.clientY; });
-  window.addEventListener('pointerup', (e) => { if (e.button !== 2) input.steer = false; });
-  window.addEventListener('pointercancel', () => { input.steer = false; });
-  $('#btn-dash').addEventListener('pointerdown', (e) => { e.stopPropagation(); input.dash = true; });
+  cv.addEventListener('pointerdown', (e) => { input.sx = e.clientX; input.sy = e.clientY; input.down = true; aimAt(true); });
+  window.addEventListener('pointermove', (e) => { input.sx = e.clientX; input.sy = e.clientY; if (input.down) aimAt(false); });
+  window.addEventListener('pointerup', () => { input.down = false; });
   window.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT') { if (e.key === 'Enter' && e.target.id === 'name') $('#btn-play').click(); return; }
     const k = e.key.toLowerCase();
-    if (k === ' ' || k === 'shift') { input.dash = true; e.preventDefault(); }
-    if ('wasd'.includes(k) || k.startsWith('arrow')) input.keys.add(k);
     if (['1', '2', '3', '4'].includes(k)) emote(['GG', '😂', '😡', '🔥'][+k - 1]);
+    if ((k === ' ' || k === 'enter') && ui.phase === 'aim') { e.preventDefault(); lockAim(); }
+    if (ui.phase === 'aim' && (k === 'arrowleft' || k === 'a')) { ui.aim = (ui.aim ?? 0) - 0.08; sendAim(true); }
+    if (ui.phase === 'aim' && (k === 'arrowright' || k === 'd')) { ui.aim = (ui.aim ?? 0) + 0.08; sendAim(true); }
   });
-  window.addEventListener('keyup', (e) => input.keys.delete(e.key.toLowerCase()));
-  window.addEventListener('blur', () => { input.keys.clear(); input.steer = false; });
   let lastEmote = 0;
   function emote(text) {
     if (!client || performance.now() - lastEmote < 1200) return;
@@ -255,23 +269,32 @@
   }
   $$('#emote-bar button').forEach((b) => b.addEventListener('pointerdown', (e) => { e.stopPropagation(); emote(b.dataset.e); }));
 
-  function sendInput(dt, myBall) {
-    if (!client) return;
-    input.sendT -= dt;
-    if (input.sendT > 0 && !input.dash) return;
-    input.sendT = client.local ? 0 : 0.05;
-    let w = renderer.screenToWorld(input.sx, input.sy);
-    let steer = input.steer;
-    const K = input.keys;
-    let kx = (K.has('d') || K.has('arrowright') ? 1 : 0) - (K.has('a') || K.has('arrowleft') ? 1 : 0);
-    let ky = (K.has('s') || K.has('arrowdown') ? 1 : 0) - (K.has('w') || K.has('arrowup') ? 1 : 0);
-    if ((kx || ky) && myBall) {
-      w = { x: myBall.x + kx * 400, y: myBall.y + ky * 400 };
-      steer = true;
-    }
-    client.send({ type: 'in', x: Math.round(w.x), y: Math.round(w.y), s: steer ? 1 : 0, d: input.dash ? 1 : 0 });
-    input.dash = false;
+  function myAimBall() {
+    const s = ui.lastState;
+    if (!s || !client) return null;
+    return s.balls.find((b) => b.owner === client.id) || null;
   }
+  function aimAt() {
+    if (!client || ui.phase !== 'aim' || (ui.lastState && ui.lastState.you && ui.lastState.you.locked)) return;
+    const b = myAimBall();
+    if (!b) return;
+    const w = renderer.screenToWorld(input.sx, input.sy);
+    if (Math.hypot(w.x - b.x, w.y - b.y) < 8) return;
+    ui.aim = Math.atan2(w.y - b.y, w.x - b.x);
+    sendAim(false);
+  }
+  function sendAim(force) {
+    const now = performance.now();
+    if (!force && now - ui.aimSent < 60) return;
+    ui.aimSent = now;
+    client.send({ type: 'aim', a: ui.aim });
+  }
+  function lockAim() {
+    if (!client || ui.phase !== 'aim') return;
+    client.send({ type: 'lock', a: ui.aim });
+    Sfx.play('select');
+  }
+  $('#btn-lock').onclick = lockAim;
 
   // ---------- Banner ----------
   let bannerTimer = null;
@@ -324,13 +347,15 @@
           Sfx.play('select');
         };
       });
-      $('#pick-round').textContent = `Runde ${s.rd} / ${s.mr}`;
+      $('#pick-round').textContent = `Runde ${s.rd}`;
       $('#btn-free').disabled = you.freeUsed;
-      $('#btn-free').querySelector('small').textContent = you.freeUsed ? 'schon benutzt' : '1× pro Match';
+      $('#btn-free').querySelector('small').textContent = you.freeUsed ? 'schon benutzt' : 'Gratis · 1× pro Match';
     }
     $('#btn-reroll').disabled = profile.gems < C.REROLL_COST || you.rr <= 0;
+    $('#btn-reroll small').innerHTML = `<span class="gemtxt">◆ ${C.REROLL_COST}</span> · du hast ${profile.gems}`;
     $('#pick-timer').style.width = Math.max(0, (s.tm / C.PICK_TIME) * 100) + '%';
-    const sec = Math.ceil(s.tm);
+    const sec = Math.max(0, Math.ceil(s.tm));
+    $('#pick-sec').textContent = sec;
     if (sec <= 3 && sec > 0 && sec !== ui.lastTick) { ui.lastTick = sec; Sfx.play('tick'); }
     $('#pick-players').innerHTML = [...s.players.values()].map((p) =>
       `<span class="pp ${p.choice ? 'ready' : ''}" style="border-color:${p.color};color:${p.color}">${esc(p.name)}${p.id === client.id ? ' (Du)' : ''}</span>`).join('');
@@ -356,103 +381,97 @@
     Sfx.play('reveal');
   };
 
+  // ---------- Zielen ----------
+  function renderAim(s) {
+    const sec = Math.max(0, Math.ceil(s.tm));
+    $('#aim-sec').textContent = sec;
+    if (sec <= 3 && sec > 0 && sec !== ui.lastTick) { ui.lastTick = sec; Sfx.play('tick'); }
+    const locked = s.you && s.you.locked;
+    const btn = $('#btn-lock');
+    btn.classList.toggle('locked', !!locked);
+    btn.textContent = locked ? '✔ Ziel fixiert – warte auf Gegner' : '🎯 Ziel fixieren';
+    btn.disabled = !!locked;
+    if (ui.aim == null && s.you) ui.aim = s.you.aim;
+  }
+
   // ---------- HUD ----------
-  function renderHUD(s, dt, myBall) {
-    ui.sbT -= dt;
-    if (ui.sbT <= 0) {
-      ui.sbT = 0.25;
-      const players = [...s.players.values()].sort((a, b) => b.score - a.score);
-      $('#scoreboard').innerHTML = players.map((p) => {
-        const ball = typeof p.choice === 'string' && p.choice ? `<img src="${Sprites.iconURL(p.choice, 60)}">` : '';
-        return `<div class="sb ${p.alive || s.ph !== 'battle' ? '' : 'dead'} ${p.id === client.id ? 'me' : ''}" style="border-color:${p.color}">${ball}<span class="n" style="color:${p.color}">${esc(p.name)}</span><span class="s">${p.score}</span></div>`;
-      }).join('');
-      const alive = players.filter((p) => p.alive).length;
-      $('#hud-round').textContent = `RUNDE ${s.rd}/${s.mr}`;
-      $('#hud-alive').textContent = s.ph === 'battle' ? `${alive} von ${players.length} übrig` : '';
-      const zoneIn = C.ZONE_START - s.bt;
-      $('#hud-zone').textContent = s.ph !== 'battle' ? '' : zoneIn > 0 ? (zoneIn < 10 ? `Zone schrumpft in ${Math.ceil(zoneIn)}s` : '') : '⚠ ZONE SCHRUMPFT ⚠';
-      $('#room-info').textContent = client.local ? 'Offline-Modus' : client.room ? `Raum: ${client.room}` : '';
+  function plateHTML(p, s, mine) {
+    if (!p) return '';
+    const ball = typeof p.choice === 'string' && p.choice ? p.choice : null;
+    const prev = ui.hearts[p.id];
+    let hearts = '';
+    for (let i = 0; i < C.HEARTS; i++) {
+      const lost = i >= p.hearts;
+      const breaking = lost && prev != null && i < prev;
+      hearts += `<span class="h ${breaking ? 'breaking' : lost ? 'lost' : ''}">♥</span>`;
     }
+    const lock = s.ph === 'aim' && p.locked ? '<div class="lock">✔ bereit</div>' : s.ph === 'pick' && p.choice ? '<div class="lock">✔ gewählt</div>' : '';
+    return `<div class="av" style="box-shadow:0 0 0 3px ${p.color}">${ball ? `<img src="${Sprites.iconURL(ball, 92)}">` : '❔'}</div>
+      <div class="info"><div class="nm" style="color:${p.color}">${esc(p.name)}${mine ? ' (Du)' : ''}</div><div class="hearts">${hearts}</div>${lock}</div>`;
+  }
+
+  function renderHUD(s) {
     const me = s.players.get(client.id);
-    const myType = myBall ? myBall.type : me && typeof me.choice === 'string' ? me.choice : null;
-    const key = myType || '';
-    if ($('#my-ball').dataset.k !== key) {
-      $('#my-ball').dataset.k = key;
-      $('#my-ball').innerHTML = myType ? `<img src="${Sprites.iconURL(myType, 92)}"><div>${BALLS[myType].name}<small>${BALLS[myType].desc}</small></div>` : '';
+    const op = [...s.players.values()].find((p) => p.id !== client.id);
+    const key = JSON.stringify([s.ph, me, op]);
+    if (key !== ui.plateKey) {
+      ui.plateKey = key;
+      const pm = $('#plate-me'), po = $('#plate-op');
+      pm.innerHTML = plateHTML(me, s, true);
+      po.innerHTML = plateHTML(op, s, false);
+      pm.style.borderColor = me ? me.color : '#fff';
+      po.style.borderColor = op ? op.color : '#fff';
+      for (const p of [me, op]) if (p) ui.hearts[p.id] = p.hearts;
     }
-    const cd = myBall ? Math.max(0, myBall.dashCd) / C.DASH_CD : 1;
-    $('#dash-ring').style.strokeDashoffset = 283 * cd;
-    $('#btn-dash').classList.toggle('cd', cd > 0.01);
-    const dead = s.ph === 'battle' && !myBall;
-    $('#spectate').classList.toggle('hidden', !dead);
-    $('#spectate').textContent = me && me.alive === 0 && s.bt > 0.5 && ui.wasAlive ? '💀 Ausgeschieden – du schaust zu' : '👀 Du steigst nächste Runde ein';
-    if (myBall) ui.wasAlive = true;
+    $('#hud-round').textContent = `RUNDE ${s.rd}`;
+    const shrinkIn = C.SHRINK_START - s.bt;
+    $('#hud-zone').textContent = s.ph !== 'battle' ? '' : shrinkIn > 0 ? (shrinkIn < 8 ? `Wände rücken in ${Math.ceil(shrinkIn)}s zusammen` : '') : '⚠ DIE WÄNDE RÜCKEN ZUSAMMEN ⚠';
+    $('#room-info').textContent = client.local ? 'Offline' : client.room ? `Raum: ${client.room}` : '';
   }
 
-  function addKill(e) {
-    const kf = $('#killfeed');
-    const el = document.createElement('div');
-    el.className = 'kf';
-    const icon = `<img src="${Sprites.iconURL(e.ball, 60)}">`;
-    if (e.sp) el.innerHTML = `${icon}<span style="color:${e.vc}">${esc(e.v)}</span> teilt sich! 🐍`;
-    else if (e.k) el.innerHTML = `<span style="color:${e.kc}">${esc(e.k)}</span> 💥 ${icon}<span style="color:${e.vc}">${esc(e.v)}</span>`;
-    else el.innerHTML = `${icon}<span style="color:${e.vc}">${esc(e.v)}</span> ist ausgeschieden`;
-    kf.prepend(el);
-    while (kf.children.length > 5) kf.lastChild.remove();
-    setTimeout(() => el.remove(), 6000);
-    if (client && client.id) {
-      const me = renderer && ui.lastState && ui.lastState.players.get(client.id);
-      if (me && e.k === me.name && !e.small && !e.sp) banner('<small>ELIMINIERT!</small>' + esc(e.v), '#ff4d6d', 1100);
-    }
-  }
-
-  // ---------- Ergebnisse ----------
-  function renderRoundRes(s) {
+  function onRoundEnd(s) {
     const r = s.res;
     if (!r) return;
-    const w = r.ranking[0];
-    const me = client.id;
-    $('#roundres-title').innerHTML = w ? `<span style="color:${w.color}">${esc(w.name)}</span> gewinnt Runde ${r.round}!` : 'Unentschieden!';
-    $('#roundres-list').innerHTML = r.ranking.slice(0, 8).map((p, i) =>
-      `<div class="rl ${p.id === me ? 'me' : ''}" style="border-color:${p.color};animation-delay:${i * 0.06}s"><span class="pos">#${i + 1}</span><img src="${Sprites.iconURL(p.ball, 60)}"><span class="n" style="color:${p.color}">${esc(p.name)}</span><span class="add">${p.add ? '+' + p.add : ''}</span><span class="sc">${p.score}</span></div>`).join('');
-    if (w) {
-      if (w.id === me) banner('🏆 DU GEWINNST! 🏆', w.color, 2200);
-      Sfx.play(w.id === me ? 'win' : 'go');
-    }
+    if (!r.winner) { banner('UNENTSCHIEDEN!<small>Beide verlieren ein ♥</small>', '#ffffff', 2200); Sfx.play('block'); }
+    else if (r.winner === client.id) { banner('RUNDE GEWONNEN!', '#ffd23f', 2200); Sfx.play('win'); }
+    else { banner('RUNDE VERLOREN<small>−1 ♥</small>', '#ff4d6d', 2200); Sfx.play('explode'); }
   }
 
   function renderMatchRes(s) {
     const r = s.mres;
     if (!r) return;
     const me = client.id;
-    const order = [1, 0, 2].filter((i) => r[i]);
-    $('#podium').innerHTML = order.map((i) => {
-      const p = r[i];
-      return `<div class="pod p${i + 1}"><img src="${Sprites.iconURL(p.ball || 'ember', 100)}"><span style="color:${p.color}">${esc(p.name)}</span><div class="blk">${i + 1}</div></div>`;
-    }).join('');
-    $('#matchres-list').innerHTML = r.map((p, i) =>
-      `<div class="rl ${p.id === me ? 'me' : ''}" style="border-color:${p.color};animation-delay:${0.6 + i * 0.06}s"><span class="pos">#${i + 1}</span><span class="n" style="color:${p.color}">${esc(p.name)}</span><span style="color:#aab">${p.kills} Kills · ${p.wins} Siege</span><span class="sc">${p.score}</span></div>`).join('');
-    const mine = r.find((p) => p.id === me);
-    $('#my-rewards').innerHTML = mine ? `<span class="c">+${mine.coins} ●</span>${mine.gems ? `<span class="g">+${mine.gems} ◆</span>` : ''}` : '';
-    if (r[0] && r[0].id === me) Sfx.play('win');
+    const won = r.winner === me;
+    const t = $('#mr-title');
+    t.textContent = won ? '🏆 SIEG! 🏆' : 'NIEDERLAGE';
+    t.className = won ? 'win' : 'lose';
+    const [a, b] = [r.players.find((p) => p.id === me), r.players.find((p) => p.id !== me)];
+    const pHTML = (p) => p ? `<div class="mr-p ${p.id === r.winner ? 'win' : 'lose'}"><img src="${Sprites.iconURL(p.ball || 'ember', 120)}"><span style="color:${p.color}">${esc(p.name)}</span><span class="hearts">${'<span class="h">♥</span>'.repeat(Math.max(0, p.hearts))}${'<span class="h lost">♥</span>'.repeat(Math.max(0, C.HEARTS - p.hearts))}</span><span style="color:#aab;font-size:16px">${p.wins} Runden gewonnen</span></div>` : '';
+    $('#mr-duel').innerHTML = pHTML(a) + '<div class="mr-vs">VS</div>' + pHTML(b) + (r.forfeit ? '<div style="width:100%;text-align:center;color:#aab">Gegner hat das Spiel verlassen</div>' : '');
+    $('#my-rewards').innerHTML = a ? `<span class="c">+${a.coins} ●</span>${a.gems ? `<span class="g">+${a.gems} ◆</span>` : ''}` : '';
+    $('#btn-new').classList.toggle('hidden', !!(lastMode && lastMode.extra && (lastMode.extra.room || lastMode.extra.create)));
+    Sfx.play(won ? 'legendary' : 'explode');
   }
 
   // ---------- Warten ----------
   function renderWaiting(s) {
     const isHost = s.host === client.id;
     const priv = !!s.man;
-    $('#wait-title').textContent = priv ? (isHost ? 'Dein privater Raum' : 'Warte auf den Host…') : 'Match startet gleich…';
-    $('#wait-code').innerHTML = priv ? `Raum-Code<b>${esc(s.room || client.room || '')}</b>` : client.local ? 'Offline gegen Bots' : 'Öffentliches Match';
-    $('#wait-players').innerHTML = [...s.players.values()].filter((p) => !p.bot).map((p) =>
-      `<span class="pp" style="border-color:${p.color};color:${p.color}">${esc(p.name)}${p.id === s.host && priv ? ' 👑' : ''}</span>`).join('');
+    const humans = [...s.players.values()].filter((p) => !p.bot);
+    $('#wait-title').textContent = priv ? (humans.length >= 2 ? 'Duell startet!' : isHost ? 'Warte auf deinen Freund…' : 'Warte auf den Host…') : humans.length >= 2 ? 'Gegner gefunden!' : 'Suche Gegner…';
+    $('#wait-code').innerHTML = priv ? `Raum-Code<b>${esc(s.room || client.room || '')}</b>` : client.local ? 'Offline gegen Bot' : '';
+    $('#wait-players').innerHTML = humans.map((p) =>
+      `<span class="pp" style="border-color:${p.color};color:${p.color}">${esc(p.name)}${p.id === s.host && priv ? ' 👑' : ''}</span>`).join('<span class="mr-vs" style="font-size:22px">VS</span>');
     const t = $('#wait-timer');
-    if (priv) {
+    if (priv && humans.length < 2) {
       if (isHost) {
         if (!t.querySelector('button')) {
-          t.innerHTML = '<button class="btn big green">▶ MATCH STARTEN</button>';
+          t.innerHTML = '<div class="wait-spin"></div><button class="btn blue" style="margin-top:14px">🤖 Stattdessen gegen Bot spielen</button>';
           t.querySelector('button').onclick = () => { client.send({ type: 'start' }); Sfx.play('go'); };
         }
-      } else t.textContent = '⏳';
+      } else t.innerHTML = '<div class="wait-spin"></div>';
+    } else if (!priv && humans.length < 2) {
+      t.innerHTML = `<div class="wait-spin"></div><div style="font-size:18px;margin-top:10px;color:#9fd8ff">Kein Gegner? Bot kommt in ${Math.max(0, Math.ceil(s.tm))}s</div>`;
     } else t.textContent = Math.max(0, Math.ceil(s.tm));
   }
 
@@ -460,16 +479,17 @@
   function onPhase(s, prev) {
     $('#freepick').classList.add('hidden');
     const ph = s.ph;
+    ui.lastTick = -1;
     if (ph === 'waiting') screens(['waiting']);
-    else if (ph === 'pick') { ui.pickKey = ''; ui.lastTick = -1; screens(['pick']); }
-    else if (ph === 'battle') {
-      screens([]);
-      ui.wasAlive = false;
-      if (prev === 'pick' || prev === null) { banner('KAMPF!', '#ff4d6d', 900); Sfx.play('go'); }
-    } else if (ph === 'roundEnd') { screens(['roundres']); renderRoundRes(s); }
+    else if (ph === 'pick') { ui.pickKey = ''; screens(['pick']); }
+    else if (ph === 'aim') { ui.aim = s.you ? s.you.aim : 0; screens(['aim']); Sfx.play('select'); }
+    else if (ph === 'battle') { screens([]); banner('LOS!', '#ff4d6d', 800); Sfx.play('go'); }
+    else if (ph === 'roundEnd') { screens([]); onRoundEnd(s); }
     else if (ph === 'matchEnd') { screens(['matchres']); renderMatchRes(s); }
-    $('#hud').classList.toggle('hidden', !(ph === 'battle' || ph === 'roundEnd'));
-    document.body.classList.toggle('ingame', ph === 'battle' || ph === 'roundEnd');
+    document.body.classList.toggle('hide-round', ph === 'pick' || ph === 'aim');
+    const hud = ph !== 'waiting';
+    $('#hud').classList.toggle('hidden', !hud);
+    document.body.classList.toggle('ingame', ph === 'pick' || ph === 'aim' || ph === 'battle' || ph === 'roundEnd');
   }
 
   function syncRewards(you) {
@@ -593,37 +613,29 @@
     const latest = active.view.latest;
     ui.lastState = latest;
 
-    let myBall = null, myColor = null;
+    let myColor = null;
     if (client && state && client.id) {
-      myBall = state.balls.find((b) => b.owner === client.id && !(b.fl & 32)) || state.balls.find((b) => b.owner === client.id) || null;
       const me = state.players.get(client.id);
       myColor = me && me.color;
     }
-    const fxCtx = {
-      isNear: (x, y) => {
-        if (!myBall) return 0.7;
-        const d = Math.hypot(x - myBall.x, y - myBall.y);
-        return d < 300 ? 1 : d < 700 ? 0.6 : 0.35;
-      },
-      onKill: client ? addKill : null,
-    };
-    for (const e of events) renderer.onEvent(e, fxCtx);
+    for (const e of events) renderer.onEvent(e, { isNear: () => 1, onKill: null });
 
+    let aimOpts = {};
     if (client && latest) {
       if (latest.ph !== ui.phase) { const prev = ui.phase; ui.phase = latest.ph; onPhase(latest, prev); }
       if (latest.ph === 'pick') renderPick(latest);
+      if (latest.ph === 'aim') {
+        renderAim(latest);
+        const b = state && state.balls.find((x) => x.owner === client.id);
+        if (b) aimOpts = { aim: latest.you && latest.you.locked ? latest.you.aim : ui.aim, aimBall: b, locked: latest.you && latest.you.locked };
+      }
       if (latest.ph === 'waiting') renderWaiting(latest);
-      if (latest.ph === 'battle' || latest.ph === 'roundEnd') renderHUD(latest, dt, myBall);
+      if (latest.ph !== 'waiting') renderHUD(latest);
       syncRewards(latest.you);
-      sendInput(dt, myBall);
     }
 
     renderer.quality = fpsQuality(dt);
-    renderer.draw(state, dt, {
-      myId: client && client.id, myColor,
-      focus: myBall && latest && latest.ph === 'battle' ? myBall : null,
-      menu: !client,
-    });
+    renderer.draw(state, dt, { myId: client && client.id, myColor, menu: !client, ...aimOpts });
     requestAnimationFrame(loop);
   }
 

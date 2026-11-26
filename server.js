@@ -5,13 +5,13 @@ const path = require('path');
 const { WebSocketServer } = require('ws');
 const { Match, C } = require('./public/shared/game.js');
 
-const PORT = process.env.PORT || 3000;
+const PORT = +process.env.PORT || 3000;
 const TICK = 1 / 60;
 const SEND_EVERY = 3; // 20 Snapshots pro Sekunde
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json',
+  '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2',
 };
 
 const server = http.createServer((req, res) => {
@@ -47,15 +47,11 @@ function createRoom(isPrivate) {
 }
 
 function findPublicRoom() {
-  let best = null;
+  // Ein wartender öffentlicher Raum mit genau einem Spieler -> Duell
   for (const r of rooms.values()) {
-    if (r.private || r.clients.size >= C.MAX_PLAYERS) continue;
-    if (r.match.phase === 'matchEnd') continue;
-    // Räume, die gerade warten oder wählen, zuerst
-    const score = (r.match.phase === 'waiting' || r.match.phase === 'pick' ? 10 : 0) + r.clients.size;
-    if (!best || score > best.score) best = { r, score };
+    if (!r.private && r.clients.size === 1 && r.match.phase === 'waiting') return r;
   }
-  return best ? best.r : createRoom(false);
+  return createRoom(false);
 }
 
 function send(ws, obj) {
@@ -89,6 +85,7 @@ wss.on('connection', (ws) => {
         room = rooms.get(String(msg.room).toUpperCase().trim());
         if (!room) return send(ws, { type: 'error', msg: 'Raum nicht gefunden.' });
         if (room.clients.size >= C.MAX_PLAYERS) return send(ws, { type: 'error', msg: 'Der Raum ist voll.' });
+        if (room.match.phase !== 'waiting') return send(ws, { type: 'error', msg: 'In diesem Raum läuft schon ein Duell.' });
       } else room = findPublicRoom();
       ws.room = room;
       room.clients.set(ws.id, ws);
@@ -147,4 +144,15 @@ setInterval(() => {
   }
 }, 1000 / 120);
 
-server.listen(PORT, () => console.log(`BALLZ läuft auf http://localhost:${PORT}`));
+function start(port = PORT) {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '0.0.0.0', () => {
+      console.log(`BALLZ läuft auf http://localhost:${port}`);
+      resolve(port);
+    });
+  });
+}
+
+if (require.main === module) start();
+module.exports = { start };

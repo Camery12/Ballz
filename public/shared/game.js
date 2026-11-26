@@ -1,41 +1,32 @@
-// BALLZ – Spielsimulation (läuft auf dem Server und im Offline-Modus im Browser)
+// BALLZ – Spielsimulation 1 gegen 1 (läuft auf dem Server und im Offline-Modus im Browser)
 (function (root) {
   const BD = typeof module !== 'undefined' && module.exports ? require('./balls.js') : root.BallData;
   const { BALLS, rollOptions } = BD;
 
   const C = {
-    ARENA_R: 720,
-    WAIT_TIME: 6,
+    BOX: 420, // halbe Kantenlänge des Kastens
+    BOX_MIN: 170,
+    WAIT_TIME: 8,
     PICK_TIME: 15,
-    ROUND_END_TIME: 5,
-    MATCH_END_TIME: 10,
-    MAX_ROUNDS: 5,
-    MAX_PLAYERS: 8,
-    MIN_FIGHTERS: 6,
-    ZONE_START: 25,
-    ZONE_DUR: 35,
-    ZONE_MIN: 130,
-    MAX_BATTLE: 95,
-    DASH_CD: 2.6,
+    AIM_TIME: 12,
+    ROUND_END_TIME: 4,
+    MATCH_END_TIME: 9,
+    HEARTS: 3,
+    SHRINK_START: 25,
+    SHRINK_DUR: 25,
+    MAX_BATTLE: 80,
     REROLL_COST: 3,
     MAX_REROLLS: 5,
+    MAX_PLAYERS: 2,
   };
 
-  const BUMPERS = [
-    { x: 0, y: 0, r: 56 },
-    { x: 330, y: 0, r: 34 },
-    { x: -330, y: 0, r: 34 },
-    { x: 0, y: 330, r: 34 },
-    { x: 0, y: -330, r: 34 },
-  ];
-
-  const PLAYER_COLORS = ['#38e1ff', '#ff4f8b', '#ffd23f', '#7cff6b', '#b46bff', '#ff8a3d', '#4f7bff', '#ff5ce1'];
+  const PLAYER_COLORS = ['#ff4fa3', '#9d6bff', '#38e1ff', '#ffd23f'];
   const BOT_NAMES = [
     'Rollmops', 'Kullerkeks', 'Murmeltier', 'Bowlingbert', 'Flitzpiepe', 'Hüpfdohle', 'Pinballina',
     'Kegelrobbe', 'Plopper', 'Dotzi', 'Rundumi', 'Klackermann', 'Wummsi', 'Bällchen99', 'Kugelblitz', 'Zentrifugo',
   ];
 
-  const REWARD = { kill: 15, roundWin: 50, roundPlay: 10, matchPlace: [160, 100, 60], matchPlay: 30, gemRound: 1, gemMatch: 5 };
+  const REWARD = { kill: 15, roundWin: 40, roundPlay: 10, matchWin: 150, matchLose: 50, gemRound: 1, gemMatch: 5 };
 
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const hypot = Math.hypot;
@@ -49,7 +40,6 @@
       this.phase = 'waiting';
       this.timer = this.demo ? 0.5 : C.WAIT_TIME;
       this.round = 0;
-      this.maxRounds = C.MAX_ROUNDS;
       this.balls = [];
       this.proj = [];
       this.haz = [];
@@ -57,12 +47,11 @@
       this.nextId = 1;
       this.time = 0;
       this.battleTime = 0;
-      this.zoneR = C.ARENA_R;
+      this.H = C.BOX;
       this.pairCd = new Map();
       this.deathOrder = [];
       this.lastResult = null;
       this.matchResult = null;
-      this.colorIdx = 0;
       this.botNames = BOT_NAMES.slice().sort(() => this.rng() - 0.5);
     }
 
@@ -73,38 +62,39 @@
       return n;
     }
 
-    usedColors() {
-      return new Set([...this.players.values()].map((p) => p.color));
+    hostId() {
+      for (const p of this.players.values()) if (!p.bot) return p.id;
+      return null;
     }
 
     addPlayer(id, name, owned, bot = false) {
-      const used = this.usedColors();
-      let color = PLAYER_COLORS.find((c) => !used.has(c)) || PLAYER_COLORS[this.colorIdx++ % PLAYER_COLORS.length];
+      const used = new Set([...this.players.values()].map((p) => p.color));
+      const color = PLAYER_COLORS.find((c) => !used.has(c)) || PLAYER_COLORS[0];
       const p = {
         id, bot, color,
         name: String(name || 'Spieler').slice(0, 16),
         owned: Array.isArray(owned) ? owned.filter((b) => BALLS[b]) : [],
-        score: 0, kills: 0, roundsWon: 0,
+        hearts: C.HEARTS, wins: 0, kills: 0,
         freeUsed: false, choiceFree: false,
         options: [], choice: null, rerolls: 0,
-        input: { x: 0, y: 0, steer: false }, wantDash: false,
+        aim: 0, locked: false, side: 0, alive: false,
         earnedCoins: 0, earnedGems: 0,
-        botT: 0, botPickAt: 0, botMode: 'hunt',
+        botPickAt: 0, botLockAt: 0,
       };
       this.players.set(id, p);
       if (this.phase === 'pick') p.options = rollOptions(this.rng, 3);
       return p;
     }
 
-    hostId() {
-      for (const p of this.players.values()) if (!p.bot) return p.id;
-      return null;
-    }
-
     removePlayer(id) {
       this.players.delete(id);
-      for (const b of this.balls) if (b.owner === id) b.alive = false;
       this.balls = this.balls.filter((b) => b.owner !== id);
+      // Gegner hat das Match verlassen -> der andere gewinnt
+      if (['pick', 'aim', 'battle', 'roundEnd'].includes(this.phase)) {
+        const rest = [...this.players.values()];
+        if (rest.length === 1) this.endMatch(rest[0].id, true);
+        else if (rest.length === 0) { this.phase = 'waiting'; this.timer = C.WAIT_TIME; }
+      }
     }
 
     setOwned(id, list) {
@@ -113,33 +103,34 @@
     }
 
     syncBots() {
-      const humans = this.humans();
-      const target = this.demo ? 6 : Math.min(C.MAX_PLAYERS, Math.max(C.MIN_FIGHTERS, humans));
-      let total = this.players.size;
-      if (total > target) {
-        for (const p of [...this.players.values()]) {
-          if (total <= target) break;
-          if (p.bot) { this.players.delete(p.id); total--; }
-        }
+      for (const p of [...this.players.values()]) {
+        if (this.players.size <= 2) break;
+        if (p.bot) this.players.delete(p.id);
       }
-      while (total < target) {
+      if (this.humans() >= 2) for (const p of [...this.players.values()]) if (p.bot) this.players.delete(p.id);
+      while (this.players.size < 2) {
         const name = this.botNames.length ? this.botNames.pop() : 'Bot' + Math.floor(this.rng() * 999);
-        const id = 'bot' + this.nextId++;
-        const p = this.addPlayer(id, name, [], true);
-        p.score = 0;
-        total++;
+        this.addPlayer('bot' + this.nextId++, name, [], true);
       }
+    }
+
+    opponentOf(id) {
+      for (const p of this.players.values()) if (p.id !== id) return p;
+      return null;
     }
 
     input(id, msg) {
       const p = this.players.get(id);
       if (!p || !msg) return;
       switch (msg.type) {
-        case 'in':
-          p.input.x = +msg.x || 0;
-          p.input.y = +msg.y || 0;
-          p.input.steer = !!msg.s;
-          if (msg.d) p.wantDash = true;
+        case 'aim':
+          if (this.phase === 'aim' && !p.locked && Number.isFinite(+msg.a)) p.aim = +msg.a;
+          break;
+        case 'lock':
+          if (this.phase === 'aim') {
+            if (Number.isFinite(+msg.a)) p.aim = +msg.a;
+            p.locked = true;
+          }
           break;
         case 'pick':
           if (this.phase !== 'pick' || !BALLS[msg.ball]) return;
@@ -159,7 +150,7 @@
           this.setOwned(id, msg.list);
           break;
         case 'start':
-          if (this.manual && this.phase === 'waiting' && id === this.hostId()) this.startMatch();
+          if (this.phase === 'waiting' && id === this.hostId()) this.startMatch();
           break;
       }
     }
@@ -169,32 +160,47 @@
       this.time += dt;
       this.timer -= dt;
       switch (this.phase) {
-        case 'waiting':
-          if ((!this.demo && this.humans() === 0) || this.manual) this.timer = C.WAIT_TIME;
+        case 'waiting': {
+          const h = this.humans();
+          if (this.demo) { if (this.timer <= 0) this.startMatch(); break; }
+          if (h === 0) this.timer = C.WAIT_TIME;
+          else if (h >= 2) { if (this.timer > 3) this.timer = 3; }
+          else if (this.manual) this.timer = C.WAIT_TIME;
           if (this.timer <= 0) this.startMatch();
           break;
+        }
         case 'pick':
-          this.updatePick(dt);
+          this.updatePick();
+          break;
+        case 'aim':
+          this.updateAim();
           break;
         case 'battle':
           this.updateBattle(dt);
           break;
         case 'roundEnd':
           if (this.timer <= 0) {
-            if (this.round >= this.maxRounds) this.endMatch();
+            const out = [...this.players.values()].find((p) => p.hearts <= 0);
+            if (out) this.endMatch();
             else this.startPick();
           }
           break;
         case 'matchEnd':
-          if (this.timer <= 0) { this.phase = 'waiting'; this.timer = this.demo ? 0.5 : C.WAIT_TIME; this.matchResult = null; }
+          if (this.timer <= 0) {
+            this.phase = 'waiting';
+            this.timer = this.demo ? 0.5 : C.WAIT_TIME;
+            this.matchResult = null;
+            this.balls = []; this.proj = []; this.haz = [];
+          }
           break;
       }
     }
 
     startMatch() {
+      this.syncBots();
       this.round = 0;
       for (const p of this.players.values()) {
-        p.score = 0; p.kills = 0; p.roundsWon = 0; p.freeUsed = false;
+        p.hearts = C.HEARTS; p.wins = 0; p.kills = 0; p.freeUsed = false;
       }
       this.lastResult = null;
       this.matchResult = null;
@@ -203,14 +209,14 @@
 
     startPick() {
       this.round++;
-      this.syncBots();
       this.phase = 'pick';
-      this.timer = this.demo ? 1.2 : C.PICK_TIME;
+      this.timer = this.demo ? 1 : C.PICK_TIME;
       this.balls = []; this.proj = []; this.haz = [];
+      this.H = C.BOX;
       for (const p of this.players.values()) {
         p.options = rollOptions(this.rng, 3);
-        p.choice = null; p.choiceFree = false; p.rerolls = 0;
-        p.botPickAt = this.timer - (0.5 + this.rng() * (this.demo ? 0.5 : 6));
+        p.choice = null; p.choiceFree = false; p.rerolls = 0; p.locked = false;
+        p.botPickAt = this.timer - (0.4 + this.rng() * (this.demo ? 0.4 : 5));
       }
       this.events.push({ t: 'phase', ph: 'pick' });
     }
@@ -219,14 +225,53 @@
       let allReady = true;
       for (const p of this.players.values()) {
         if (p.bot && !p.choice && this.timer <= p.botPickAt) {
-          // Bots bevorzugen seltenere Bälle
           const order = { legendary: 3, epic: 2, rare: 1 };
           const opts = p.options.slice().sort((a, b) => order[BALLS[b].rarity] - order[BALLS[a].rarity] + (this.rng() - 0.5) * 1.5);
           p.choice = opts[0];
         }
-        if (!p.bot && !p.choice) allReady = false;
+        if (!p.choice) allReady = false;
       }
-      if (allReady && this.timer > 2.5 && !this.demo) this.timer = 2.5;
+      if (allReady && this.timer > 1.2 && !this.demo) this.timer = 1.2;
+      if (this.timer <= 0) this.startAim();
+    }
+
+    startAim() {
+      this.phase = 'aim';
+      this.timer = this.demo ? 0.8 : C.AIM_TIME;
+      this.balls = []; this.proj = []; this.haz = [];
+      this.pairCd.clear();
+      const list = [...this.players.values()];
+      if (this.rng() < 0.5) list.reverse();
+      list.forEach((p, i) => {
+        if (!p.choice) p.choice = p.options[0] || 'ember';
+        if (p.choiceFree) p.freeUsed = true;
+        p.side = i === 0 ? -1 : 1;
+        const x = p.side * C.BOX * 0.5;
+        this.spawnBall(p.id, p.choice, x, 0);
+        p.aim = p.side < 0 ? 0 : Math.PI;
+        p.locked = false;
+        p.alive = true;
+        p.botLockAt = this.timer - (0.8 + this.rng() * (this.demo ? 0 : 4));
+      });
+      this.events.push({ t: 'phase', ph: 'aim' });
+    }
+
+    updateAim() {
+      let all = true;
+      for (const p of this.players.values()) {
+        if (p.bot && !p.locked && this.timer <= p.botLockAt) {
+          // Bots zielen ungefähr auf den Gegner oder spielen über Bande
+          const me = this.balls.find((b) => b.owner === p.id);
+          const op = this.balls.find((b) => b.owner !== p.id);
+          if (me && op) {
+            const a = Math.atan2(op.y - me.y, op.x - me.x);
+            p.aim = a + (this.rng() - 0.5) * (this.rng() < 0.5 ? 0.6 : 2.4);
+          } else p.aim = this.rng() * Math.PI * 2;
+          p.locked = true;
+        }
+        if (!p.locked) all = false;
+      }
+      if (all && this.timer > 0.6) this.timer = 0.6;
       if (this.timer <= 0) this.startBattle();
     }
 
@@ -234,82 +279,155 @@
       this.phase = 'battle';
       this.battleTime = 0;
       this.timer = C.MAX_BATTLE;
-      this.zoneR = C.ARENA_R;
-      this.balls = []; this.proj = []; this.haz = [];
-      this.pairCd.clear();
       this.deathOrder = [];
-      const list = [...this.players.values()].sort(() => this.rng() - 0.5);
-      const n = list.length;
-      list.forEach((p, i) => {
-        if (!p.choice) p.choice = p.options[0] || 'ember';
-        if (p.choiceFree) p.freeUsed = true;
-        const a = (i / n) * Math.PI * 2 + 0.3;
-        const R = 520;
-        const b = this.spawnBall(p.id, p.choice, Math.cos(a) * R, Math.sin(a) * R);
-        const ia = a + Math.PI + (this.rng() - 0.5) * 0.8;
-        b.vx = Math.cos(ia) * b.speed;
-        b.vy = Math.sin(ia) * b.speed;
-        p.alive = true;
-      });
+      for (const b of this.balls) {
+        const p = this.players.get(b.owner);
+        const a = p ? p.aim : 0;
+        b.vx = Math.cos(a) * b.speed * 1.3;
+        b.vy = Math.sin(a) * b.speed * 1.3;
+      }
       this.events.push({ t: 'phase', ph: 'battle' });
+    }
+
+    hpFrac(id) {
+      const bs = this.balls.filter((b) => b.alive && b.owner === id);
+      return bs.reduce((s, b) => s + b.hp / b.maxHp, 0);
     }
 
     endRound() {
       this.phase = 'roundEnd';
       this.timer = this.demo ? 2.5 : C.ROUND_END_TIME;
-      const aliveOwners = [...new Set(this.balls.filter((b) => b.alive).map((b) => b.owner))];
-      // Sortierung: Überlebende (nach HP) zuerst, dann umgekehrte Todesreihenfolge
-      const hpOf = (id) => this.balls.filter((b) => b.alive && b.owner === id).reduce((s, b) => s + b.hp, 0);
-      aliveOwners.sort((a, b) => hpOf(b) - hpOf(a));
-      const ranking = [...aliveOwners, ...this.deathOrder.slice().reverse().filter((id) => !aliveOwners.includes(id))];
-      const pts = [5, 3, 1];
-      const res = [];
-      ranking.forEach((id, i) => {
-        const p = this.players.get(id);
-        if (!p) return;
-        const add = pts[i] || 0;
-        p.score += add;
+      const ps = [...this.players.values()];
+      const alive = ps.filter((p) => this.balls.some((b) => b.alive && b.owner === p.id));
+      let winner = null;
+      if (alive.length === 1) winner = alive[0];
+      else if (alive.length > 1) {
+        alive.sort((a, b) => this.hpFrac(b.id) - this.hpFrac(a.id));
+        if (this.hpFrac(alive[0].id) > this.hpFrac(alive[1].id)) winner = alive[0];
+      }
+      for (const p of ps) {
         p.earnedCoins += REWARD.roundPlay;
-        if (i === 0) { p.roundsWon++; p.earnedCoins += REWARD.roundWin; p.earnedGems += REWARD.gemRound; }
-        res.push({ id, name: p.name, color: p.color, ball: p.choice, add, score: p.score });
-      });
-      this.lastResult = { round: this.round, ranking: res };
-      this.events.push({ t: 'roundEnd' });
+        if (winner && p.id === winner.id) {
+          p.wins++; p.earnedCoins += REWARD.roundWin; p.earnedGems += REWARD.gemRound;
+        } else {
+          p.hearts = Math.max(0, p.hearts - 1);
+        }
+      }
+      this.lastResult = { round: this.round, winner: winner ? winner.id : null };
+      this.events.push({ t: 'roundEnd', w: winner ? winner.id : null });
     }
 
-    endMatch() {
+    endMatch(forceWinner, forfeit = false) {
       this.phase = 'matchEnd';
       this.timer = this.demo ? 3 : C.MATCH_END_TIME;
-      const ranking = [...this.players.values()].sort((a, b) => b.score - a.score || b.kills - a.kills);
-      this.matchResult = ranking.map((p, i) => {
-        const coins = REWARD.matchPlace[i] || REWARD.matchPlay;
-        p.earnedCoins += coins;
-        if (i === 0) p.earnedGems += REWARD.gemMatch;
-        return { id: p.id, name: p.name, color: p.color, score: p.score, kills: p.kills, wins: p.roundsWon, ball: p.choice, coins, gems: i === 0 ? REWARD.gemMatch : 0 };
-      });
+      const ps = [...this.players.values()].sort((a, b) => b.hearts - a.hearts || b.wins - a.wins);
+      const winner = forceWinner || (ps[0] && ps[0].hearts > 0 ? ps[0].id : null);
+      this.matchResult = {
+        winner, forfeit,
+        players: ps.map((p) => {
+          const won = p.id === winner;
+          const coins = won ? REWARD.matchWin : REWARD.matchLose;
+          const gems = won ? REWARD.gemMatch : 0;
+          p.earnedCoins += coins; p.earnedGems += gems;
+          return { id: p.id, name: p.name, color: p.color, hearts: p.hearts, wins: p.wins, ball: p.choice, coins, gems };
+        }),
+      };
+      this.balls = this.balls.filter((b) => b.owner === winner);
       this.events.push({ t: 'matchEnd' });
     }
 
     // ---------- Kampf ----------
     spawnBall(owner, type, x, y, scale = 1) {
       const d = BALLS[type];
+      const hp = Math.round(d.hp * 0.85 * (scale < 1 ? 0.45 : 1));
       const b = {
         id: this.nextId++, owner, type, x, y, vx: 0, vy: 0,
-        r: d.r * 1.2 * scale, mass: d.mass * scale * scale,
-        hp: d.hp * 1.6 * (scale < 1 ? 0.45 : 1), maxHp: d.hp * 1.6 * (scale < 1 ? 0.45 : 1),
-        speed: d.speed * (scale < 1 ? 1.12 : 1), dmg: d.dmg * (scale < 1 ? 0.7 : 1),
+        r: d.r * 1.7 * scale, mass: d.mass * scale * scale,
+        hp, maxHp: hp,
+        speed: d.speed * 1.2 * (scale < 1 ? 1.12 : 1), dmg: d.dmg * (scale < 1 ? 0.7 : 1),
         alive: true, small: scale < 1,
         burn: 0, burnBy: null, poison: 0, stacks: 0, poisonBy: null, slow: 0,
-        shield: type === 'aegis' ? 1 : 0, dash: 0, dashCd: 0.8,
-        cd: 1 + this.rng(), cd2: 0, charge: 0, ang: this.rng() * 6.28, boost: 0,
-        lastHitBy: null, flash: 0, dot: 0, split: false,
+        shield: type === 'aegis' ? 1 : 0, dash: 0,
+        cd: 0.8 + this.rng(), cd2: 0, charge: 0, boost: 0,
+        lastHitBy: null, flash: 0, dot: 0,
       };
       this.balls.push(b);
       return b;
     }
 
-    enemiesOf(b) {
-      return this.balls.filter((o) => o.alive && o.owner !== b.owner);
+    rayBox(sx, sy, dx, dy) {
+      const H = this.H;
+      const tx = dx > 1e-6 ? (H - sx) / dx : dx < -1e-6 ? (-H - sx) / dx : 1e9;
+      const ty = dy > 1e-6 ? (H - sy) / dy : dy < -1e-6 ? (-H - sy) / dy : 1e9;
+      return Math.max(0, Math.min(tx, ty));
+    }
+
+    updateBattle(dt) {
+      this.battleTime += dt;
+      const t = this.battleTime;
+      if (t > C.SHRINK_START) {
+        const k = clamp((t - C.SHRINK_START) / C.SHRINK_DUR, 0, 1);
+        this.H = C.BOX + (C.BOX_MIN - C.BOX) * k;
+      }
+      for (const [k, v] of this.pairCd) { if (v - dt <= 0) this.pairCd.delete(k); else this.pairCd.set(k, v - dt); }
+
+      for (const b of this.balls) {
+        if (!b.alive) continue;
+        this.ballMove(b, dt);
+        this.ballAbility(b, dt);
+        this.ballStatus(b, dt);
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+        this.ballWalls(b);
+      }
+      this.collideBalls();
+      this.updateProjectiles(dt);
+      this.updateHazards(dt);
+      this.checkDeaths();
+
+      const owners = new Set(this.balls.filter((b) => b.alive).map((b) => b.owner));
+      for (const p of this.players.values()) p.alive = owners.has(p.id);
+      if ((owners.size <= 1 && t > 0.3) || this.timer <= 0) this.endRound();
+    }
+
+    ballMove(b, dt) {
+      // Geschwindigkeit Richtung Reisegeschwindigkeit regeln
+      const target = b.speed * (b.slow > 0 ? 0.5 : 1) * (1 + b.boost);
+      const s = hypot(b.vx, b.vy);
+      if (s < 1) {
+        const a = this.rng() * 6.28; b.vx = Math.cos(a) * target; b.vy = Math.sin(a) * target;
+      } else if (b.dash <= 0) {
+        const ns = s + (target - s) * Math.min(1, dt * (s > target ? 1.2 : 2));
+        b.vx *= ns / s; b.vy *= ns / s;
+      }
+    }
+
+    ballStatus(b, dt) {
+      b.dash -= dt; b.flash -= dt;
+      if (b.slow > 0) b.slow -= dt;
+      if (b.boost > 0) b.boost = Math.max(0, b.boost - dt * 0.05);
+      if (b.burn > 0) {
+        b.burn -= dt;
+        this.damage(b, 5 * dt, this.ballByOwner(b.burnBy), 'dot');
+      }
+      if (b.poison > 0) {
+        b.poison -= dt;
+        this.damage(b, 2.4 * b.stacks * dt, this.ballByOwner(b.poisonBy), 'dot');
+        if (b.poison <= 0) b.stacks = 0;
+      }
+    }
+
+    ballWalls(b) {
+      const lim = this.H - b.r;
+      let hit = false, nx = 0, ny = 0, vn = 0;
+      if (b.x > lim) { b.x = lim; if (b.vx > 0) { vn = b.vx; b.vx = -b.vx; hit = true; nx = 1; } }
+      else if (b.x < -lim) { b.x = -lim; if (b.vx < 0) { vn = -b.vx; b.vx = -b.vx; hit = true; nx = -1; } }
+      if (b.y > lim) { b.y = lim; if (b.vy > 0) { vn = Math.max(vn, b.vy); b.vy = -b.vy; hit = true; ny = 1; } }
+      else if (b.y < -lim) { b.y = -lim; if (b.vy < 0) { vn = Math.max(vn, -b.vy); b.vy = -b.vy; hit = true; ny = -1; } }
+      if (hit) {
+        if (b.type === 'bouncer') b.boost = Math.min(1.1, b.boost + 0.1);
+        if (vn > 150) this.events.push({ t: 'wall', x: b.x + nx * b.r, y: b.y + ny * b.r, a: Math.atan2(-ny, -nx), v: vn });
+      }
     }
 
     nearestEnemy(b, maxD = 1e9) {
@@ -365,121 +483,9 @@
       }
     }
 
-    updateBattle(dt) {
-      this.battleTime += dt;
-      const t = this.battleTime;
-      if (t > C.ZONE_START) {
-        const k = clamp((t - C.ZONE_START) / C.ZONE_DUR, 0, 1);
-        this.zoneR = C.ARENA_R + (C.ZONE_MIN - C.ARENA_R) * k;
-      }
-      // Paar-Cooldowns verringern
-      for (const [k, v] of this.pairCd) { if (v - dt <= 0) this.pairCd.delete(k); else this.pairCd.set(k, v - dt); }
-
-      for (const p of this.players.values()) if (p.bot) this.botThink(p, dt);
-
-      const balls = this.balls;
-      for (const b of balls) {
-        if (!b.alive) continue;
-        this.ballControl(b, dt);
-        this.ballAbility(b, dt);
-        this.ballStatus(b, dt);
-        b.x += b.vx * dt;
-        b.y += b.vy * dt;
-        this.ballWalls(b);
-        b.ang += (hypot(b.vx, b.vy) / b.r) * dt * (b.vx >= 0 ? 1 : -1);
-      }
-      this.collideBalls();
-      this.updateProjectiles(dt);
-      this.updateHazards(dt);
-      this.checkDeaths();
-
-      const owners = new Set(this.balls.filter((b) => b.alive).map((b) => b.owner));
-      for (const p of this.players.values()) p.alive = owners.has(p.id);
-      if ((owners.size <= 1 && t > 0.5) || this.timer <= 0) this.endRound();
-    }
-
-    ballControl(b, dt) {
-      const p = this.players.get(b.owner);
-      const spd = hypot(b.vx, b.vy);
-      if (p && p.input.steer) {
-        const dx = p.input.x - b.x, dy = p.input.y - b.y, d = hypot(dx, dy);
-        if (d > 5) {
-          const acc = 1150 * dt;
-          b.vx += (dx / d) * acc;
-          b.vy += (dy / d) * acc;
-        }
-      }
-      if (p && p.wantDash) {
-        p.wantDash = false;
-        if (b.dashCd <= 0) {
-          let dx = p.input.x - b.x, dy = p.input.y - b.y, d = hypot(dx, dy);
-          if (d < 1) { dx = b.vx; dy = b.vy; d = spd || 1; }
-          const s = Math.max(b.speed * 2.5, spd);
-          b.vx = (dx / d) * s; b.vy = (dy / d) * s;
-          b.dash = 0.35; b.dashCd = C.DASH_CD;
-          this.events.push({ t: 'dash', id: b.id, x: b.x, y: b.y });
-        }
-      }
-      // Geschwindigkeit Richtung Reisegeschwindigkeit regeln
-      const target = b.speed * (b.slow > 0 ? 0.5 : 1) * (1 + b.boost);
-      const s2 = hypot(b.vx, b.vy);
-      if (s2 < 1) {
-        const a = this.rng() * 6.28; b.vx = Math.cos(a) * target; b.vy = Math.sin(a) * target;
-      } else if (b.dash <= 0) {
-        const ns = s2 + (target - s2) * Math.min(1, dt * (s2 > target ? 1.6 : 2.2));
-        b.vx *= ns / s2; b.vy *= ns / s2;
-      }
-    }
-
-    ballStatus(b, dt) {
-      b.dash -= dt; b.dashCd -= dt; b.flash -= dt;
-      if (b.slow > 0) b.slow -= dt;
-      if (b.boost > 0) b.boost = Math.max(0, b.boost - dt * 0.06);
-      if (b.burn > 0) {
-        b.burn -= dt;
-        this.damage(b, 7 * dt, this.ballByOwner(b.burnBy), 'dot');
-      }
-      if (b.poison > 0) {
-        b.poison -= dt;
-        this.damage(b, 3.2 * b.stacks * dt, this.ballByOwner(b.poisonBy), 'dot');
-        if (b.poison <= 0) b.stacks = 0;
-      }
-      if (hypot(b.x, b.y) > this.zoneR) {
-        b.hp -= 20 * dt; b.dot += 20 * dt;
-        if (b.dot >= 5) { this.events.push({ t: 'dmg', x: b.x, y: b.y - b.r, v: Math.round(b.dot), k: 3 }); b.dot = 0; }
-      }
-    }
-
     ballByOwner(owner) {
       if (owner == null) return null;
       return this.balls.find((x) => x.owner === owner) || { owner, alive: false, type: '' };
-    }
-
-    ballWalls(b) {
-      const R = C.ARENA_R;
-      const d = hypot(b.x, b.y);
-      if (d + b.r > R) {
-        const nx = b.x / d, ny = b.y / d;
-        b.x = nx * (R - b.r); b.y = ny * (R - b.r);
-        const vn = b.vx * nx + b.vy * ny;
-        if (vn > 0) {
-          b.vx -= 2 * vn * nx; b.vy -= 2 * vn * ny;
-          if (b.type === 'bouncer') b.boost = Math.min(1.1, b.boost + 0.1);
-          if (vn > 260) this.events.push({ t: 'wall', x: b.x + nx * b.r, y: b.y + ny * b.r, a: Math.atan2(-ny, -nx), v: vn });
-        }
-      }
-      for (const m of BUMPERS) {
-        const dx = b.x - m.x, dy = b.y - m.y, dd = hypot(dx, dy);
-        if (dd < b.r + m.r) {
-          const nx = dx / (dd || 1), ny = dy / (dd || 1);
-          b.x = m.x + nx * (b.r + m.r); b.y = m.y + ny * (b.r + m.r);
-          const vn = b.vx * nx + b.vy * ny;
-          if (vn < 0) { b.vx -= 2 * vn * nx; b.vy -= 2 * vn * ny; }
-          b.vx += nx * 220; b.vy += ny * 220;
-          this.events.push({ t: 'bump', i: BUMPERS.indexOf(m), x: m.x + nx * m.r, y: m.y + ny * m.r });
-          if (b.type === 'bouncer') b.boost = Math.min(1.1, b.boost + 0.1);
-        }
-      }
     }
 
     collideBalls() {
@@ -605,8 +611,8 @@
             b.cd = 3.2;
             const dx = e.x - b.x, dy = e.y - b.y, d = hypot(dx, dy) || 1;
             let nx = e.x + (dx / d) * (e.r + b.r + 70), ny = e.y + (dy / d) * (e.r + b.r + 70);
-            const nd = hypot(nx, ny), lim = C.ARENA_R - b.r - 5;
-            if (nd > lim) { nx *= lim / nd; ny *= lim / nd; }
+            const lim = this.H - b.r - 5;
+            nx = clamp(nx, -lim, lim); ny = clamp(ny, -lim, lim);
             this.events.push({ t: 'blink', x1: b.x, y1: b.y, x2: nx, y2: ny });
             b.x = nx; b.y = ny;
             const tx = e.x - b.x, ty = e.y - b.y, td = hypot(tx, ty) || 1;
@@ -642,9 +648,9 @@
           if (b.cd <= 0) {
             const e = this.nearestEnemy(b, 650);
             b.cd = 4.6;
-            const x = e ? e.x + e.vx * 0.35 : b.x, y = e ? e.y + e.vy * 0.35 : b.y;
-            const d = hypot(x, y), lim = C.ARENA_R - 60;
-            const k = d > lim ? lim / d : 1;
+            const lim = this.H - 60;
+            const x = clamp(e ? e.x + e.vx * 0.35 : b.x, -lim, lim), y = clamp(e ? e.y + e.vy * 0.35 : b.y, -lim, lim);
+            const k = 1;
             this.haz.push({ id: this.nextId++, kind: 'vortex', x: x * k, y: y * k, r: 175, life: 3.4, max: 3.4, owner: b.owner, src: b });
             this.events.push({ t: 'vortex', x: x * k, y: y * k });
           }
@@ -659,8 +665,7 @@
             for (const off of [-0.32, 0, 0.32]) {
               const a = base + off, dx = Math.cos(a), dy = Math.sin(a);
               const sx = b.x + dx * b.r, sy = b.y + dy * b.r;
-              const bb = sx * dx + sy * dy, cc = sx * sx + sy * sy - C.ARENA_R * C.ARENA_R;
-              const L = -bb + Math.sqrt(Math.max(0, bb * bb - cc));
+              const L = this.rayBox(sx, sy, dx, dy);
               for (const o of this.balls) {
                 if (!o.alive || o.owner === b.owner) continue;
                 const ox = o.x - sx, oy = o.y - sy, tt = ox * dx + oy * dy;
@@ -697,7 +702,7 @@
           }
           p.x += Math.cos(p.a) * p.v * dt;
           p.y += Math.sin(p.a) * p.v * dt;
-          let boom = p.life <= 0 || hypot(p.x, p.y) > C.ARENA_R - 8;
+          let boom = p.life <= 0 || Math.abs(p.x) > this.H - 8 || Math.abs(p.y) > this.H - 8;
           if (!boom) {
             for (const o of this.balls) {
               if (o.alive && o.owner !== p.owner && hypot(o.x - p.x, o.y - p.y) < o.r + 10) { boom = true; break; }
@@ -770,7 +775,6 @@
           }
         } else if (killer && !b.small) {
           killer.kills++;
-          killer.score += 2;
           killer.earnedCoins += REWARD.kill;
         }
       }
@@ -782,51 +786,15 @@
       }
     }
 
-    // ---------- Bot-KI ----------
-    botThink(p, dt) {
-      p.botT -= dt;
-      if (p.botT > 0) return;
-      p.botT = 0.12 + this.rng() * 0.1;
-      const b = this.balls.find((x) => x.owner === p.id && x.alive);
-      if (!b) return;
-      const inp = p.input;
-      const dc = hypot(b.x, b.y);
-      if (dc > this.zoneR * 0.82 && this.battleTime > C.ZONE_START - 2) {
-        inp.x = 0; inp.y = 0; inp.steer = true; return;
-      }
-      let target = null, best = 1e9;
-      for (const o of this.balls) {
-        if (!o.alive || o.owner === p.id) continue;
-        const d = hypot(o.x - b.x, o.y - b.y);
-        const sc = d + o.hp * 1.2 + (this.rng() * 120);
-        if (sc < best) { best = sc; target = o; }
-      }
-      if (!target) { inp.steer = false; return; }
-      const d = hypot(target.x - b.x, target.y - b.y);
-      if (this.rng() < 0.08) p.botMode = b.hp < b.maxHp * 0.3 && target.hp > b.hp * 1.5 && this.rng() < 0.6 ? 'flee' : this.rng() < 0.25 ? 'drift' : 'hunt';
-      if (p.botMode === 'flee') {
-        inp.x = b.x - (target.x - b.x); inp.y = b.y - (target.y - b.y);
-        const k = Math.min(1, (this.zoneR * 0.7) / (hypot(inp.x, inp.y) || 1));
-        inp.x *= k; inp.y *= k; inp.steer = true;
-      } else if (p.botMode === 'drift') {
-        inp.steer = false;
-      } else {
-        const lead = d / 600;
-        inp.x = target.x + target.vx * lead + (this.rng() - 0.5) * 60;
-        inp.y = target.y + target.vy * lead + (this.rng() - 0.5) * 60;
-        inp.steer = true;
-        if (b.dashCd <= 0 && d < 300 && this.rng() < 0.35) p.wantDash = true;
-      }
-    }
-
     // ---------- Netzwerk ----------
     snapshot() {
       const r1 = (v) => Math.round(v);
       return {
         host: this.hostId(), man: this.manual ? 1 : 0,
-        ph: this.phase, st: Math.round(this.time * 1000) / 1000, tm: Math.round(this.timer * 10) / 10, rd: this.round, mr: this.maxRounds,
-        zr: r1(this.zoneR), bt: Math.round(this.battleTime * 10) / 10,
-        pl: [...this.players.values()].map((p) => [p.id, p.name, p.color, p.score, p.kills, p.bot ? 1 : 0, this.phase === 'pick' ? (p.choice ? 1 : 0) : p.choice || '', p.alive ? 1 : 0, p.roundsWon]),
+        ph: this.phase, st: Math.round(this.time * 1000) / 1000, tm: Math.round(this.timer * 10) / 10, rd: this.round,
+        bx: r1(this.H), bt: Math.round(this.battleTime * 10) / 10,
+        pl: [...this.players.values()].map((p) => [p.id, p.name, p.color, p.hearts, p.wins, p.bot ? 1 : 0,
+          this.phase === 'pick' ? (p.choice ? 1 : 0) : p.choice || '', p.alive ? 1 : 0, p.locked ? 1 : 0, p.side]),
         b: this.balls.map((b) => {
           let fl = 0;
           if (b.dash > 0) fl |= 1;
@@ -837,8 +805,8 @@
           if (b.small) fl |= 32;
           if (b.flash > 0) fl |= 64;
           if (b.boost > 0.25) fl |= 128;
-          return [b.id, b.owner, b.type, r1(b.x), r1(b.y), r1(b.vx), r1(b.vy), Math.ceil(b.hp), r1(b.maxHp), r1(b.r), fl,
-            b.type === 'nova' ? Math.round((b.charge / 5.5) * 100) : 0, Math.round(Math.max(0, b.dashCd) * 10)];
+          return [b.id, b.owner, b.type, r1(b.x), r1(b.y), r1(b.vx), r1(b.vy), Math.max(0, Math.ceil(b.hp)), r1(b.maxHp), r1(b.r), fl,
+            b.type === 'nova' ? Math.round((b.charge / 5.5) * 100) : 0];
         }),
         pr: this.proj.map((p) => [p.id, p.kind, r1(p.x), r1(p.y), Math.round(p.a * 100)]),
         hz: this.haz.map((h) => [h.id, h.kind, r1(h.x), r1(h.y), r1(h.r), Math.round(h.life * 10), Math.round(h.max * 10), h.kind === 'mine' && h.arm <= 0 ? 1 : 0]),
@@ -854,11 +822,12 @@
       return {
         id, opts: p.options, choice: p.choice, cf: p.choiceFree, freeUsed: p.freeUsed,
         coins: p.earnedCoins, gems: p.earnedGems, rr: C.MAX_REROLLS - p.rerolls,
+        aim: p.aim, locked: p.locked, side: p.side,
       };
     }
   }
 
-  const api = { Match, C, BUMPERS, REWARD };
+  const api = { Match, C, REWARD };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.BallGame = api;
 })(typeof self !== 'undefined' ? self : this);

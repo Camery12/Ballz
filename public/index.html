@@ -5,9 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <meta name="theme-color" content="#0b0820">
   <title>BALLZ – Online Ball Battle</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@600;800;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -47,11 +44,15 @@
           <button id="btn-daily" class="btn gold hidden">🎁 Tagesbonus abholen!</button>
         </div>
         <div class="howto">
-          <div><b>Maus halten</b> – Ball zur Maus lenken</div>
-          <div><b>Leertaste / Rechtsklick</b> – Dash</div>
-          <div><b>1–4</b> – Emotes</div>
-          <div>Jede Runde: <b>3 Bälle</b> zur Wahl · <b>1× pro Match</b> freie Wahl aus deinem Inventar</div>
+          <div><b>1 gegen 1</b> – wer zuerst alle <b>3 <span class="h">♥</span></b> verliert, verliert das Duell</div>
+          <div>Jede Runde: Ball wählen (3 zur Wahl · <b>1× pro Match</b> freie Wahl) → <b>Ziel einstellen</b> → Bälle kämpfen von alleine</div>
         </div>
+        <details class="server-box">
+          <summary>⚙ Server / mit Freunden spielen</summary>
+          <label>Server-Adresse (leer = dieser PC / diese Seite)</label>
+          <input id="server-addr" placeholder="z.B. 192.168.0.12:3000" autocomplete="off">
+          <div id="lan-info" class="lan-info"></div>
+        </details>
       </div>
     </section>
 
@@ -59,21 +60,30 @@
     <section id="pick" class="screen hidden">
       <div class="pick-head">
         <div class="pick-round" id="pick-round">Runde 1 / 5</div>
-        <div class="pick-title">Wähle deinen Ball!</div>
+        <div class="pick-title">WÄHLE DEINEN BALL – <span id="pick-sec">15</span></div>
         <div class="timer-bar"><div id="pick-timer"></div></div>
       </div>
       <div id="pick-cards" class="pick-cards"></div>
       <div class="pick-actions">
-        <button id="btn-free" class="btn purple big-ish"><small>1× pro Match</small>🎒 Freie Wahl</button>
+        <button id="btn-free" class="btn purple big-ish"><small>1× pro Match</small>🎒 Alle Bälle</button>
         <button id="btn-reroll" class="btn blue big-ish"><small><span class="gemtxt">◆ 3</span></small>🔄 Neu würfeln</button>
       </div>
       <div id="pick-players" class="pick-players"></div>
     </section>
 
+    <!-- Zielen -->
+    <section id="aim" class="screen hidden">
+      <div class="aim-head">
+        <div class="aim-title">ZIEL EINSTELLEN – <span id="aim-sec">12</span></div>
+        <div class="aim-hint">Klicke oder ziehe, um die Startrichtung festzulegen</div>
+      </div>
+      <button id="btn-lock" class="btn orange big">🎯 Ziel fixieren</button>
+    </section>
+
     <!-- Freie Wahl -->
     <section id="freepick" class="modal hidden">
       <div class="panel modal-panel">
-        <h2>Freie Wahl <small>– nur 1× pro Match!</small></h2>
+        <h2>Alle Bälle <small>– freie Wahl nur 1× pro Match!</small></h2>
         <div id="free-grid" class="ball-grid"></div>
         <button class="btn gray close-modal">Zurück</button>
       </div>
@@ -81,21 +91,15 @@
 
     <!-- HUD -->
     <div id="hud" class="hidden">
+      <div id="plate-me" class="plate left"></div>
+      <div id="plate-op" class="plate right"></div>
       <div class="hud-top">
-        <div class="hud-round" id="hud-round">RUNDE 1/5</div>
-        <div class="hud-alive" id="hud-alive"></div>
+        <div class="hud-round" id="hud-round">RUNDE 1</div>
         <div class="hud-zone" id="hud-zone"></div>
-      </div>
-      <div id="scoreboard" class="scoreboard"></div>
-      <div id="killfeed" class="killfeed"></div>
-      <div class="hud-bottom">
-        <div id="my-ball" class="my-ball"></div>
-        <button id="btn-dash" class="dash-btn"><span>DASH</span><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="45" id="dash-ring"/></svg></button>
       </div>
       <div class="emote-bar" id="emote-bar">
         <button data-e="GG">GG</button><button data-e="😂">😂</button><button data-e="😡">😡</button><button data-e="🔥">🔥</button>
       </div>
-      <div id="spectate" class="spectate hidden">💀 Ausgeschieden – du schaust zu</div>
       <div id="room-info" class="room-info"></div>
       <button id="btn-leave" class="btn gray small leave">✕ Verlassen</button>
     </div>
@@ -115,23 +119,16 @@
     <div id="banner" class="banner hidden"></div>
     <div id="countdown" class="countdown hidden"></div>
 
-    <!-- Rundenergebnis -->
-    <section id="roundres" class="screen hidden">
-      <div class="panel res-panel">
-        <h2 id="roundres-title"></h2>
-        <div id="roundres-list" class="res-list"></div>
-      </div>
-    </section>
-
+    
     <!-- Matchergebnis -->
     <section id="matchres" class="screen hidden">
       <div class="panel res-panel wide">
-        <h2>🏆 Match vorbei!</h2>
-        <div id="podium" class="podium"></div>
-        <div id="matchres-list" class="res-list"></div>
+        <h2 id="mr-title">SIEG!</h2>
+        <div id="mr-duel" class="mr-duel"></div>
         <div id="my-rewards" class="rewards"></div>
         <div class="row">
-          <button id="btn-again" class="btn green">Weiterspielen</button>
+          <button id="btn-again" class="btn green">🔁 Revanche</button>
+          <button id="btn-new" class="btn blue">🎲 Neuer Gegner</button>
           <button id="btn-menu" class="btn gray">Hauptmenü</button>
         </div>
       </div>

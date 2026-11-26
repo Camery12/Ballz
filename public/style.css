@@ -1,3 +1,6 @@
+/* Schriftarten (SIL Open Font License) lokal eingebunden, damit die Desktop-App offline funktioniert */
+@font-face { font-family: 'Lilita One'; font-weight: 400; font-display: swap; src: url(fonts/lilita-one-latin.woff2) format('woff2'); }
+@font-face { font-family: 'Nunito'; font-weight: 200 1000; font-display: swap; src: url(fonts/nunito-latin.woff2) format('woff2'); }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { width: 100%; height: 100%; overflow: hidden; background: #070818; color: #fff;
   font-family: 'Nunito', system-ui, sans-serif; -webkit-user-select: none; user-select: none; touch-action: none; }
@@ -305,3 +308,60 @@ input:focus { border-color: #38e1ff; box-shadow: 0 0 18px rgba(56,225,255,.4); }
   .pill .ico { width: 24px; height: 24px; font-size: 15px; }
   #wallet { right: 110px; gap: 6px; }
 }
+
+/* ---------- 1 gegen 1 ---------- */
+#ui > #aim { pointer-events: none; flex-direction: column; justify-content: space-between; padding: 14px 0 28px; }
+#aim .btn { pointer-events: auto; }
+.aim-title, .pick-title { font-family: 'Lilita One'; letter-spacing: 1px; }
+.aim-title { font-size: clamp(30px, 5vw, 52px); text-shadow: 0 4px 0 #000, 0 0 20px rgba(255,255,255,.3); }
+.aim-hint { font-family: 'Lilita One'; color: #9fd8ff; font-size: 18px; text-shadow: 0 2px 0 #000; }
+.aim-head { text-align: center; }
+#btn-lock.locked { --c: #2fcf5a; --d: #16823a; }
+.plate { position: absolute; top: 12px; display: flex; align-items: center; gap: 10px; background: rgba(8,10,30,.78); padding: 6px 14px 6px 6px;
+  border-radius: 40px; border: 3px solid; pointer-events: none !important; }
+.plate.left { left: 12px; }
+.plate.right { right: 12px; flex-direction: row-reverse; padding: 6px 6px 6px 14px; }
+.plate .av { width: 58px; height: 58px; border-radius: 50%; background: #10132c; display: grid; place-items: center; font-size: 30px; overflow: hidden; }
+.plate .av img { width: 54px; height: 54px; }
+.plate .nm { font-family: 'Lilita One'; font-size: 22px; line-height: 1; }
+.plate.right .info { text-align: right; }
+.plate .hearts { font-size: 22px; letter-spacing: 2px; margin-top: 3px; }
+
+.plate .hearts .breaking { display: inline-block; animation: heartBreak .9s forwards; }
+.plate .lock { font-family: 'Lilita One'; font-size: 13px; color: #2fcf5a; }
+.hud-top { top: 14px !important; }
+.leave { top: auto !important; bottom: 16px; left: 14px; }
+.room-info { left: auto !important; right: 12px; bottom: 76px !important; }
+.server-box { width: 100%; background: rgba(10,12,35,.7); border-radius: 12px; padding: 8px 14px; font-size: 14px; color: #b8c2ff; }
+.server-box summary { cursor: pointer; font-family: 'Lilita One'; font-size: 16px; }
+.server-box label { display: block; margin: 8px 0 4px; }
+.server-box input { font-size: 18px; padding: 8px; }
+.lan-info { margin-top: 8px; line-height: 1.5; }
+.lan-info b { color: #ffd23f; font-family: 'Lilita One'; font-size: 18px; user-select: text; }
+.mr-duel { display: flex; justify-content: center; align-items: center; gap: 24px; }
+.mr-p { display: flex; flex-direction: column; align-items: center; gap: 4px; font-family: 'Lilita One'; font-size: 22px; }
+.mr-p img { width: 96px; height: 96px; }
+.mr-p.win img { animation: bounceL 1.2s infinite; filter: drop-shadow(0 0 20px #ffd23f); }
+.mr-p.lose { opacity: .55; }
+.mr-vs { font-family: 'Lilita One'; font-size: 40px; color: #ff4d6d; }
+#mr-title { font-size: 64px; }
+#mr-title.win { color: #ffd23f; text-shadow: 0 5px 0 #7a4a00, 0 0 30px #ffb52e; }
+#mr-title.lose { color: #ff6b7a; text-shadow: 0 5px 0 #5a0010; }
+.wait-spin { width: 60px; height: 60px; border-radius: 50%; border: 6px solid rgba(255,255,255,.15); border-top-color: #ffd23f; animation: spin 1s linear infinite; margin: 0 auto; }
+@keyframes heartBreak { 0% { transform: scale(1) } 30% { transform: scale(1.6) rotate(-15deg) } 100% { transform: scale(1); color: #3a3550; text-shadow: none } }
+@media (max-width: 760px) {
+  .plate .av { width: 40px; height: 40px; } .plate .av img { width: 38px; height: 38px; }
+  .plate .nm { font-size: 15px; } .plate .hearts { font-size: 15px; }
+  .hud-top { top: 70px !important; }
+  .aim-hint { font-size: 14px; }
+}
+body.ingame #corner { top: auto; bottom: 16px; right: auto; left: 140px; }
+body.ingame #corner .icon-btn { width: 38px; height: 38px; font-size: 17px; }
+body.hide-round .hud-top { display: none; }
+
+.h { color: #ff3b5c; text-shadow: 0 0 8px rgba(255,40,80,.7), 0 2px 0 #5a0010; font-size: 1.25em; line-height: 1; }
+.h.lost { color: #3a3550; text-shadow: none; filter: none; }
+.mr-p .hearts { font-size: 26px; letter-spacing: 3px; }
+#menu { overflow-y: auto; align-items: flex-start; }
+#menu .menu-wrap { margin: auto; padding: 12px 0; }
+@media (max-height: 800px) { .menu-panel { gap: 8px; padding: 16px; } .menu-panel .btn.big { font-size: 26px; padding: 12px; } }
